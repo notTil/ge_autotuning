@@ -39,12 +39,13 @@ If PowerShell refuses `activate` ("running scripts is disabled"), once:
 `requirements.txt`, run `pip install -r requirements.txt` again. A broken `.venv` is simply
 deleted and made again.
 
-Two packages are not on PyPI:
+This includes the instrument drivers: `qcdrivers` (SQUAD lab, https://gitlab.com/squad-lab/qcdrivers:
+QDAC-II and MFLI, pulls `zhinst`) and `qcodes_contrib_drivers` (QSwitch). Since qcdrivers 0.6
+the MFLI class is `qcdrivers.zurich.MFLI` (before: `qcdrivers.squad.helpers.Lockin`);
+`hardware_dc.py` takes whichever exists.
 
-- `qcdrivers` (group package: `QDac2`, `Lockin`): install it as on the dipper PC. To see where it
-  came from and which versions work together, on the dipper PC: `pip show qcdrivers` and
-  `pip freeze > dipper_requirements.txt`; use the same versions of qcdrivers, qcodes,
-  qcodes_contrib_drivers and zhinst.
+Not on PyPI:
+
 - `tuning_toolkit` (only for `ge_measurement.py`, not for `check_setup.py`):
 
   cloned in section 1, installed into the venv from the autotuning_Ge folder:

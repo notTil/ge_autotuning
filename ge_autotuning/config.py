@@ -53,6 +53,7 @@ SAMPLE = "022_2_A2"
 # These are the dipper values: check the COM ports, the MFLI serial and the breakouts.
 HARDWARE_FRIDGE = {
     "qdac_address": "ASRL12::INSTR",     # QDAC-II
+    "qdac_visalib": None,                # None: NI-VISA (as on the dipper); "@py" if NI-VISA is not installed
     "qswitch_address": "ASRL13::INSTR",  # QSwitch
     "qswitch_visalib": "@py",            # pyvisa backend of the QSwitch
     "mfli_host": "localhost",            # LabOne data server

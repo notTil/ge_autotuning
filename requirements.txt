@@ -2,10 +2,7 @@
 #   py -3.13 -m venv .venv
 #   .venv\Scripts\activate
 #   pip install -r requirements.txt
-# plus the two packages that are not on PyPI (see SETUP.md):
-#   qcdrivers       group package (QDac2, Lockin), install as on the dipper PC
-#   tuning_toolkit  git clone https://git-ce.rwth-aachen.de/qutech/frameworks/tuning_toolkit
-#                   pip install -e tuning_toolkit
+# plus tuning_toolkit (not on PyPI, see SETUP.md): pip install -e ..\tuning_toolkit
 
 numpy
 scipy
@@ -21,6 +18,7 @@ pyvisa-py
 pyserial
 qcodes
 qcodes_contrib_drivers
+qcdrivers           # SQUAD lab drivers (QDac2, MFLI), https://gitlab.com/squad-lab/qcdrivers; pulls zhinst
 
 # Qimchi Live panel (the data files are written without it as well)
 qimchi-connect

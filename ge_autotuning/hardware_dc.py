@@ -29,7 +29,7 @@ Start (connect_dc): opens the instruments and switches nothing. Then
   - otherwise: error, nothing is switched.
 Running cell 1 again reuses the open instruments of this Python kernel.
 
-Drivers: QDac2 and Lockin from the group package qcdrivers, QSwitch from qcodes_contrib_drivers.
+Drivers: QDac2 and MFLI (older versions: Lockin) from the SQUAD package qcdrivers, QSwitch from qcodes_contrib_drivers.
 """
 
 import cmath
@@ -422,14 +422,19 @@ class DCReadout(Readout):
 def _open_instruments(hw: dict):
     try:
         from qcdrivers.qdevil.qdac2 import QDac2
-        from qcdrivers.squad.helpers import Lockin
+        try:
+            from qcdrivers.zurich import MFLI as Lockin      # qcdrivers >= 0.6
+        except ImportError:
+            from qcdrivers.squad.helpers import Lockin       # older qcdrivers (dipper PC)
         from qcodes_contrib_drivers.drivers.QDevil import QSwitch
     except ImportError as e:
         raise ImportError(f"Instrument driver missing ({e}). The DC setup needs the packages "
-                          "qcdrivers (QDac2, Lockin) and qcodes_contrib_drivers (QSwitch).") from None
+                          "qcdrivers (QDac2, MFLI) and qcodes_contrib_drivers (QSwitch): "
+                          "pip install -r requirements.txt") from None
     opened = []
     try:
-        qdac = QDac2(name="qdac", address=hw["qdac_address"])
+        qdac_kwargs = {"visalib": hw["qdac_visalib"]} if hw.get("qdac_visalib") else {}
+        qdac = QDac2(name="qdac", address=hw["qdac_address"], **qdac_kwargs)
         opened.append(qdac)
         qswitch = QSwitch.QSwitch("qswitch", visalib=hw.get("qswitch_visalib"), address=hw["qswitch_address"])
         opened.append(qswitch)
