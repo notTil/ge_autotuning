@@ -9,7 +9,7 @@
 #   3. QDAC current of every gate line at 0 V (read only)
 #   4. ohmic check (asked once): the MFLI between every pair of ohmics, output on
 #   5. MFLI output off, ohmics grounded (asked), close the connections
-# The readings of 3. and 4. are saved for Qimchi in config.DATA_DIR/<sample>/<date>/.
+# The readings of 3. and 4. are saved for Qimchi in config.DATA_DIR/<data_folder of the sample>/<date>/.
 #
 # Expected for the always-on samples (hole gas at 0 V):
 #   - the ohmic pair of each rail (UO1-UO2, DO1-DO2) conducts: X well above the noise,

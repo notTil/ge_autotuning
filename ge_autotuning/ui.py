@@ -159,9 +159,12 @@ class ControlWindow:
 
     def __init__(self, groups: Dict[str, List[str]], read: Callable[[str], float],
                  bounds: Dict[str, Tuple[float, float]], scale: Dict[str, Tuple[float, str]],
-                 title: str = "Ge tuning: control"):
+                 title: str = "Ge tuning: control", on_zero: Optional[Callable[[], None]] = None):
         self.app = qt_app()
         self.read = read
+        self.on_zero = on_zero             # button "All gates to 0 V" (the session asks before ramping)
+        self._zero_requested, self._in_zero = False, False
+        self._step_active, self._op_active = False, False
         self.scale = scale                 # name -> (factor, unit) for display, e.g. bias in mV
         self._answer, self._loop, self._stop, self._last_draw = None, None, False, 0.0
         self._choosing = False
@@ -261,6 +264,13 @@ class ControlWindow:
             buttons.addWidget(b)
         self.btn_stop.clicked.connect(self._press_stop)
         buttons.addWidget(self.btn_stop)
+        self.btn_zero = QPushButton("All gates to 0 V")
+        self.btn_zero.setStyleSheet("background:#ef6c00; color:white; font-weight:bold; padding:8px")
+        self.btn_zero.setToolTip("Ramp every gate to 0 V after a confirmation. While an operation runs: "
+                                 "STOP first, then the ramp down (also asked).")
+        self.btn_zero.clicked.connect(self._press_zero)
+        self.btn_zero.setEnabled(on_zero is not None)
+        buttons.addWidget(self.btn_zero)
         lay.addLayout(buttons)
         for key, a in [("Y", "y"), ("A", "a"), ("N", "n"), ("Esc", "n")]:
             QShortcut(QKeySequence(key), self.w,
@@ -325,6 +335,7 @@ class ControlWindow:
     # ---- called by the GateGuard / the gate setters ---------------------------------------
     def set_step(self, title: Optional[str]):
         self._stop = False  # a STOP only acts inside the step in which it was pressed
+        self._step_active = title is not None
         self.step_label.setText(f"Step: {title}" if title else "Step: - (no step running)")
         self.log(f"=== {title} ===" if title else "--- step finished ---")
         if title is None:
@@ -332,6 +343,7 @@ class ControlWindow:
         self._process(force=True)
 
     def show_operation(self, title: str, ranges: Dict[str, Tuple[float, float]], waiting: bool):
+        self._op_active = True
         self.op_label.setText(f"Operation: {title}")
         if waiting:
             self._set_status("WAITING FOR CONFIRMATION", "color:#b26a00; font-weight:bold")
@@ -354,6 +366,7 @@ class ControlWindow:
         self._process(force=True)
 
     def end_operation(self):
+        self._op_active = False
         self._set_status("idle", "color:gray")
         self._clear_plans()
         self._process(force=True)
@@ -464,6 +477,11 @@ class ControlWindow:
         self._process(force=True)
         return result
 
+    def take_zero_request(self) -> bool:
+        """True once after "All gates to 0 V" was pressed while something was running."""
+        request, self._zero_requested = self._zero_requested, False
+        return request
+
     def take_stop(self) -> bool:
         stop, self._stop = self._stop, False
         return stop
@@ -495,6 +513,36 @@ class ControlWindow:
         self._stop = True
         self._set_status("STOP requested: stops at the next gate change", "color:#c62828; font-weight:bold")
         self.log("STOP pressed")
+
+    def _press_zero(self):
+        """Idle: ramp down now (asked). A question open: answer it with no, then ramp down.
+        Running: STOP, then ramp down when the step has ended (asked)."""
+        if self.on_zero is None:
+            return
+        if self._loop is not None and not self._in_zero:
+            self._zero_requested = True
+            self.log("All gates to 0 V pressed: open question answered with no")
+            self._reply("n")
+            return
+        if self._in_zero:
+            return
+        if self._op_active or self._step_active:
+            self._zero_requested, self._stop = True, True
+            self._set_status("STOP requested; afterwards all gates to 0 V (asked)", "color:#c62828; font-weight:bold")
+            self.log("All gates to 0 V pressed: STOP, ramp down after the step")
+            return
+        self.log("All gates to 0 V pressed")
+        self.run_zero()
+
+    def run_zero(self):
+        self._in_zero = True
+        try:
+            self.on_zero()
+        except Exception as e:   # never let an exception escape into the Qt event loop
+            print(f"Ramp down from the control window failed: {e!r}")
+            self.log(f"ramp down failed: {e}")
+        finally:
+            self._in_zero = False
 
 
 # =============================================================================

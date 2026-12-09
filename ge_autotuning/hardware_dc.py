@@ -403,6 +403,38 @@ class DCReadout(Readout):
     def route(self, rail: str):
         self.setup.route(rail)
 
+    # isolation check: MFLI input on the first ohmic of one rail, output on the second ohmic of
+    # the other rail, the two remaining ohmics grounded. Current only flows if the rails connect.
+    def _cross_pair(self) -> Tuple[str, str]:
+        (a_in, _), (_, b_out) = list(self.setup.wiring.ohmics.values())[:2]
+        return a_in, b_out
+
+    def cross_description(self) -> List[str]:
+        w, hw = self.setup.wiring, self.setup.wiring.hardware
+        inp, op = self._cross_pair()
+        rest = [n for n in w.ohmic_names if n not in (inp, op)]
+        return ([f"{n} (pin {w.pins[n]}) -> ground" for n in rest]
+                + [f"{inp} (pin {w.pins[inp]}) -> MFLI current input (breakout {hw['mfli_input_breakout']})",
+                   f"{op} (pin {w.pins[op]}) -> MFLI output (breakout {hw['mfli_output_breakout']}), "
+                   f"MFLI output on afterwards ({cfg.MFLI_AMPLITUDE * 1e6:g} uV): current only if the rails connect",
+                   "(MFLI output off while switching; old relays open before new ones close)"])
+
+    @property
+    def cross_connected(self) -> bool:
+        return self.setup.pair == self._cross_pair()
+
+    def connect_cross(self):
+        self.setup.connect_mfli(self._cross_pair())
+
+    def read_cross(self) -> float:
+        if not self.cross_connected:
+            raise RuntimeError("The MFLI is not connected between the rails.")
+        if not self.setup.ready:
+            raise RuntimeError("DC setup not initialised (or stopped after an error): run cell 1 again.")
+        z = self.setup.read_mfli()
+        value = abs(z) if cfg.MFLI_QUANTITY == "r" else z.real
+        return cfg.CURRENT_SIGN * value * cfg.TO_AMPERE
+
     def read(self, rail: str) -> float:
         if rail != self.routed:
             raise RuntimeError(f"The MFLI is connected to the {self.routed}-rail, not to the {rail}-rail.")

@@ -13,6 +13,9 @@ in "Umsetzungsstand im Code" bzw. "Offene Fragen & nächste Schritte"; danach di
 | Gate-Leckstrom relativ zu den QDAC-Offsets bei 0 V, Grenze 2 nA, 0,5 s Wartezeit (Kabel umladen) | `session.py`, `bringup.py` (A, A2) | fertig | QDAC-Offsets bis einige nA; 2 nA wie in der Schwellensuche der Dipper-Messungen |
 | Messwert X = R·cos P, Vorzeichenprüfung (`CURRENT_SIGN`) | `hardware_dc.py`, `bringup.py` | fertig | – |
 | Setup-Check bei 0 V: Geräte, QDAC-Ströme, MFLI zwischen allen Ohmic-Paaren | `check_setup.py` | fertig, mit nachgebauten Treibern getestet | Ohmic-Survey der Dipper-Messungen |
+| Isolation der Rails in Schritt A: MFLI zwischen u- und d-Ohmic; leitend -> SM in 10-mV-Schritten Richtung Verarmung bis < 100 pA, dann +50 mV | `bringup.py` (`isolation_check`), `hardware_dc.py` (`DCReadout.read_cross`) | fertig, Simulation + nachgebaute Treiber | Setup-Check 11030_A3: alle Ohmic-Paare ~16 nA bei 0 V, auch u–d |
+| Lecktest robust gegen Ladeströme: Grenze 20 nA (vorher 2 nA), Strom über der Grenze wird bis 10 s nachgemessen, nur bleibender Strom = Leck | `session.py` (`gate_currents_settled`), `bringup.py` (A2) | fertig, mit nachgebautem abklingendem Strom getestet | Fridge-Lecktest 09.12.: alle Gates bis ~2 nA, mit V ansteigend |
+| Knopf „All gates to 0 V“ im Steuerfenster (mit Rückfrage; während einer Operation: STOP, dann Rampe); STOP greift jetzt auch innerhalb einer Rampe | `ui.py`, `session.py` | fertig, getestet (offscreen) | – |
 | Auslesen austauschbar (später RF) | `instruments.py` (GateSource / Readout) | fertig | – |
 | Messdaten für Qimchi: jeder Scan und jede Live-Kurve als Zarr-Datensatz (Layout wie qanary), live über qimchi-connect | `ge_autotuning/data.py` | fertig, Dateien in der Simulation getestet; Live-Panel ungetestet (braucht Python ≥ 3.13) | Qimchi-Doku „custom datasets“ / „live measurements“ |
 
@@ -21,4 +24,5 @@ in "Umsetzungsstand im Code" bzw. "Offene Fragen & nächste Schritte"; danach di
 - Im Fridge ist IHPCVD11030 A3 (nicht 022_2_A2), always-on (leitet bei 0 V). Screening-Vorschlag und Turn-on-Erwartung stammen von 022_2_A2 bei 4 K.
 - Fridge-Werte: COM-Ports, MFLI-Seriennummer, Breakouts; `CURRENT_SIGN` aus dem Setup-Check.
 - Lochgase der beiden Rails bei Screening = 0 V verbunden: ja (11030_A3, Setup-Check 09.12.: alle 6 Ohmic-Paare ~16 nA bei 100 uV, auch u–d). Trennt SM = +0,4 V die Rails? Noch zu prüfen.
+- Gatestrom im Lecktest steigt bei allen Gates ~linear mit V (~1 nA/V): Messoffset des QDAC oder Isolationswiderstand der Leitungen/Filter (~1 GOhm)? Vergleich mit einer offenen Leitung.
 - RF-Auslese als neue Readout-Klasse.

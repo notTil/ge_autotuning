@@ -80,6 +80,12 @@ class SimulationConfig:
     # current of the gate's rail and is measured as the gate's own current (QDAC)
     gate_leakage: Dict[str, float] = field(default_factory=dict)
 
+    # the two rails connected through the hole gas below mS (isolation check, step A): current
+    # between the rails = rail_link_current with SM fully accumulated, gone beyond rail_link_off
+    rail_link_current: float = 0.0       # A (0: the rails are never connected)
+    rail_link_off: float = 0.25          # V of SM where the link closes
+    rail_link_width: float = 0.02        # V
+
 
 # "clean" = the defaults above. "dirty" = a less ideal sample to test the robustness:
 #   - turn-on / pinch-off further away from 0 V (u-rail turn-on ~ -1.03 V instead of -0.67 V)
@@ -98,9 +104,10 @@ SIMULATION_PRESETS: Dict[str, SimulationConfig] = {
     ),
     # "always_on": like 022_2_A2 at 4 K. The hole gas is accumulated at 0 V; with the screening
     # gates at +0.4 V the rails pinch off at about +1.1 V, single gates (others at +1 V) at
-    # +1.2 ... +1.9 V, the top gates not up to +2 V. A few nA at 0 V.
+    # +1.2 ... +1.9 V, the top gates not up to +2 V. A few nA at 0 V. Rails connected at
+    # SM = 0 V (as 11030_A3 in the fridge), separated above SM ~ +0.25 V.
     "always_on": SimulationConfig(
-        current_amplitude=3e-9, noise_level=3e-12,
+        current_amplitude=3e-9, noise_level=3e-12, rail_link_current=3e-9,
         turn_on={"top": 2.6, "barrier": 1.2, "plunger": 1.25}, turn_on_spread=0.08, transition_width=0.04,
     ),
 }

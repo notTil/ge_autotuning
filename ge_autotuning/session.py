@@ -36,7 +36,7 @@ import tuning_toolkit.framework as ttf
 from . import config as cfg
 from .data import GridRecording, TraceRecording, writer_for
 from .instruments import Instruments
-from .safety import GateGuard
+from .safety import GateChangeRejected, GateGuard
 from .toolkit_adapters import ScanSystem, action_range, tuning_gate
 from .ui import ControlWindow, LiveWindow
 
@@ -55,6 +55,7 @@ class Session:
         self.guard = GateGuard(confirm_mode, read=self.voltage)
         self.guard.after_operation = self.check_gate_leakage   # gate currents after every confirmed operation
         self.last_gate_currents: Optional[Dict[str, float]] = None
+        self.last_decayed: List[str] = []   # gates whose charging current decayed in the last gate_currents_settled()
         self.physical = {n: self._make_gate(n) for n in cfg.GATE_NAMES}
 
         # --- windows -------------------------------------------------------------------
@@ -62,7 +63,8 @@ class Session:
         if control_window:
             groups = {"screening": cfg.SCREENING_GATES, **{f"{r}-rail": cfg.RAIL_GATES[r] for r in cfg.RAILS}}
             self.control = ControlWindow(groups, read=self.voltage,
-                                         bounds={n: g.bounds for n, g in self.physical.items()}, scale={})
+                                         bounds={n: g.bounds for n, g in self.physical.items()}, scale={},
+                                         on_zero=self._zero_from_button)
             self.guard.ui = self.control
         self.live = LiveWindow() if live_plot else None
         self._trace: Optional[tuple] = None   # (TraceRecording, x getter) while a live trace runs, see live_trace()
@@ -120,6 +122,9 @@ class Session:
             self.guard.check(name, old, v)                      # may ask / raise GateChangeRejected
             n_steps = max(1, int(np.ceil(abs(v - old) / cfg.RAMP_STEP)))
             for k in range(1, n_steps + 1):                     # ramp in small steps
+                if k > 1 and self.control is not None and self.control.take_stop():
+                    raise GateChangeRejected(f"STOP pressed: {name} stopped during its ramp at "
+                                             f"{self._last_set[name]:+.3f} V")
                 value = old + (v - old) * k / n_steps
                 self._io.set(name, value)
                 self._last_set[name] = value
@@ -182,6 +187,27 @@ class Session:
                 yield
         finally:
             self._step_title = None
+            if self.control is not None and self.control.take_zero_request():
+                self.control.run_zero()   # "All gates to 0 V" was pressed during this step
+
+    def _zero_from_button(self):
+        """Button "All gates to 0 V" in the control window: one confirmation, then every gate
+        is ramped to 0 V (also in log mode the question is asked)."""
+        print("\n[control window] All gates to 0 V")
+        lines = [f"{g:5s} {v:+.4f} -> +0.0000 V" for g, v in self.voltages().items() if abs(v) > GateGuard.TOL]
+        if not lines:
+            print("All gates are at 0 V already.")
+            return
+        if self.guard.mode == "log" and self.control.ask("All gates to 0 V", lines) != "y":
+            print("Ramp down cancelled.")
+            return
+        try:
+            with self.step("ramp down (control window button)"):
+                self.ramp_all_to_zero()
+        except GateChangeRejected:
+            print("Ramp down cancelled.")
+            return
+        self.print_voltages()
 
     # =========================================================================
     # accumulation history (hysteresis, see Massai et al. 2024 in the research doc)
@@ -251,12 +277,67 @@ class Session:
         readout = self.instruments.readout
         if not readout.needs_routing or readout.routed == rail:
             return
-        self.guard.confirm(f"current readout: switch from the {readout.routed}-rail to the {rail}-rail",
+        self.guard.confirm(f"current readout: switch from the {readout.routed}-rail to the {rail}-rail"
+                           if readout.routed else f"current readout: connect to the {rail}-rail",
                            readout.route_description(rail))
         readout.route(rail)
         print(f"Current readout now on the {rail}-rail.")
         if self.control is not None:
             self.control.log(f"readout -> {rail}-rail")
+
+    def read_cross_current(self) -> Optional[float]:
+        """Current BETWEEN the two rails (A), positive = connected; None if the readout cannot
+        measure it. Switching the readout there is asked first."""
+        readout = self.instruments.readout
+        lines = readout.cross_description()
+        if lines is None:
+            return None
+        if not readout.cross_connected:
+            self.guard.confirm("current readout: between the rails (isolation check)", lines)
+            readout.connect_cross()
+            print("Current readout now between the rails.")
+            if self.control is not None:
+                self.control.log("readout -> between the rails")
+        if cfg.SETTLE_TIME > 0 and not self.simulated:
+            time.sleep(cfg.SETTLE_TIME)
+        current = readout.read_cross()
+        if abs(current) > cfg.CURRENT_ABORT:
+            raise RuntimeError(f"|I between the rails| = {abs(current):.2e} A > CURRENT_ABORT = "
+                               f"{cfg.CURRENT_ABORT:.0e} A, stopped.")
+        if self._trace is not None:
+            recording, x_of = self._trace
+            x = x_of()
+            recording.add(x, "".join(cfg.RAILS), current)
+            if self.live is not None:
+                self.live.add(x, current * 1e12)
+        return current
+
+    def gate_currents_settled(self, gates: Optional[List[str]] = None, limit: Optional[float] = None,
+                              report: bool = True) -> Optional[Dict[str, float]]:
+        """gate_currents(); a value above `limit` (default GATE_LEAK_LIMIT) is read again every
+        GATE_CURRENT_SETTLE for up to LEAK_RECHECK_TIME: the charging current of the lines after a
+        voltage step decays, a leak stays. Returns the last reading of every gate; the gates whose
+        current decayed below the limit are in self.last_decayed (printed if `report`)."""
+        limit = cfg.GATE_LEAK_LIMIT if limit is None else limit
+        self.last_decayed = []
+        currents = self.gate_currents(gates)
+        if currents is None or self.simulated:
+            return currents
+        first = dict(currents)
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < cfg.LEAK_RECHECK_TIME:
+            high = [g for g, i in currents.items() if abs(i) > limit]
+            if not high:
+                break
+            if cfg.GATE_CURRENT_SETTLE <= 0:
+                time.sleep(0.5)                     # gate_currents() waits GATE_CURRENT_SETTLE itself
+            currents.update(self.gate_currents(high))
+        decayed = [g for g, i in first.items() if abs(i) > limit >= abs(currents[g])]
+        self.last_decayed = decayed
+        if decayed and report:
+            print("  charging current decayed below the leak limit: " + ", ".join(
+                f"{g} {first[g] * 1e9:+.1f} -> {currents[g] * 1e9:+.1f} nA" for g in decayed))
+        return currents
 
     def gate_currents(self, gates: Optional[List[str]] = None) -> Optional[Dict[str, float]]:
         """Gate currents (A) minus their offsets (progress["gate_current_offsets"], step A), after
@@ -282,15 +363,17 @@ class Session:
         return offsets
 
     def check_gate_leakage(self, gates: Optional[List[str]] = None) -> Optional[Dict[str, float]]:
-        """Gate currents minus offsets (if the gate instrument measures them). Raises if one exceeds GATE_LEAK_LIMIT."""
-        currents = self.gate_currents(gates)
+        """Gate currents minus offsets (if the gate instrument measures them). Raises if one stays
+        above GATE_LEAK_LIMIT (charging currents are given LEAK_RECHECK_TIME to decay)."""
+        currents = self.gate_currents_settled(gates)
         if currents is None:
             return None
         self.last_gate_currents = currents
         leaking = {g: i for g, i in currents.items() if abs(i) > cfg.GATE_LEAK_LIMIT}
         if leaking:
             raise RuntimeError("Gate leakage (current minus its offset at 0 V): " + ", ".join(f"{g} {i * 1e9:+.2f} nA" for g, i in leaking.items())
-                               + f" (limit {cfg.GATE_LEAK_LIMIT * 1e9:.2f} nA). Check the gates, then decide how to go on.")
+                               + f" (limit {cfg.GATE_LEAK_LIMIT * 1e9:.2f} nA, still above after "
+                               f"{cfg.LEAK_RECHECK_TIME:g} s). Check the gates, then decide how to go on.")
         return currents
 
     def current_threshold(self, rail: str, minimum: float) -> float:

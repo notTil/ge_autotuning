@@ -98,8 +98,9 @@ SAMPLES = {
             "SM": ["MS1", "MS2"],                          # two pads of one electrode
         },
         "ohmics": {"u": ("UO1", "UO2"), "d": ("DO1", "DO2")},
-        "max_voltage": {"screening": 0.5, "rail": 3.0},
+        "max_voltage": {"screening": 1.0, "rail": 3.0},
         "wafer_id": "IHPCVD11030",     # metadata of the data files (Qimchi)
+        "data_folder": None,           # in DATA_DIR, like r"IHPCVD11\DQD_v6\052_1_A1"; None: DATA_DIR\<key>  TODO
         "device_type": "DQD",
     },
     "022_2_A2": {
@@ -112,7 +113,7 @@ SAMPLES = {
             "SM": ["MS2"],                                 # SM1 is shorted to SM2 on the chip, not bonded
         },
         "ohmics": {"u": ("UO1", "UO2"), "d": ("DO1", "DO2")},
-        "max_voltage": {"screening": 0.5, "rail": 3.0},
+        "max_voltage": {"screening": 1.0, "rail": 3.0},
         "wafer_id": "IHPCVD17022-2",   # metadata of the data files (Qimchi)                   TODO check
         "device_type": "DQD",
     },
@@ -122,14 +123,15 @@ SAMPLES = {
         "pins": None,                                      # bond map of this sample
         "gate_pins": {"UT": ["UT1", "UT2"], "DT": ["DT1", "DT2"]},
         "ohmics": {"u": ("UO1", "UO2"), "d": ("DO1", "DO2")},
-        "max_voltage": {"screening": 0.5, "rail": 3.0},
+        "max_voltage": {"screening": 1.0, "rail": 3.0},
         "wafer_id": None,
         "device_type": None,
     },
 }
 
 # Measurement data for Qimchi (https://qimchi.squad-lab.org/, as with qanary in the dipper):
-# every scan and every live trace is saved as a Zarr dataset in DATA_DIR/<sample>/<date>/
+# every scan and every live trace is saved as a Zarr dataset in DATA_DIR/<data_folder>/<date>/
+# (data_folder per sample, e.g. IHPCVD11/DQD_v6/052_1_A1)
 # (simulation: <project>/data_sim/). Open DATA_DIR in Qimchi. QIMCHI_LIVE: running measurements
 # in Qimchi's Live panel; needs the package qimchi-connect (Python >= 3.13), otherwise only files.
 SAVE_DATA = True
@@ -158,19 +160,23 @@ SETTLE_TIME = 0.1             # s, wait before every reading (30 ms, 3rd order: 
 # =============================================================================
 # 4. Safety limits
 # =============================================================================
-# Keep the bounds inside SAMPLES[...]["max_voltage"] (0.5 V screening, 3 V rail gates); the
+# Keep the bounds inside SAMPLES[...]["max_voltage"] (1 V screening, 3 V rail gates); the
 # hardware code refuses every value beyond it.
 DEFAULT_BOUNDS = (-0.5, 2.5)  # V, (min, max) for every gate                                 TODO
 GATE_BOUNDS: Dict[str, Tuple[float, float]] = {
-    "SU": (-0.5, 0.5), "SM": (-0.5, 0.5), "SD": (-0.5, 0.5),                               # TODO
+    "SU": (-0.5, 1.0), "SM": (-0.5, 1.0), "SD": (-0.5, 1.0),                               # TODO
 }
 RAMP_STEP = 0.01          # V, larger changes are ramped in steps of this size              TODO
 RAMP_DELAY = 0.02         # s, wait between two ramp steps (0 in the simulation)            TODO
 CURRENT_ABORT = 50e-9     # A, stop everything if the rail current |I| exceeds this         TODO
 # Gate currents (QDAC): compared with their offsets at 0 V (measured in step A, the QDAC has
-# offsets of up to a few nA). 2 nA as in the threshold search of the dipper measurements.
-GATE_LEAK_LIMIT = 2e-9    # A, |I_gate - offset| above this = leakage -> stop               TODO
-GATE_CURRENT_SETTLE = 0.5 # s, wait before reading gate currents (cable charging after a step)
+# offsets of up to a few nA). After a voltage step the lines carry a charging current that
+# decays (fridge, 2026-12-09: several nA during the leakage sweeps): a current above the limit is
+# read again every GATE_CURRENT_SETTLE for up to LEAK_RECHECK_TIME; only if it stays above, it is
+# a leak. Used in the leakage test (A2) and after every confirmed operation.
+GATE_LEAK_LIMIT = 20e-9   # A, |I_gate - offset| staying above this = leakage -> stop       TODO
+GATE_CURRENT_SETTLE = 1.0 # s, wait before reading gate currents (cable charging after a step)
+LEAK_RECHECK_TIME = 10.0  # s, a current above the limit gets this long to decay
 
 # =============================================================================
 # 5. Tuning parameters
@@ -185,11 +191,24 @@ NOISE_FACTOR = 5
 # ---- A2. gate leakage test (gate currents measured by the QDAC) ---------------------------
 # Every gate alone: present value -> LEAK_TEST_RANGE[0] -> back -> LEAK_TEST_RANGE[1] -> back
 # (clipped to its bounds), all other gates stay where they are. A gate current change above
-# GATE_LEAK_LIMIT stops that sweep. Without QDAC current measurement (simulation of an old
+# GATE_LEAK_LIMIT (after LEAK_RECHECK_TIME) stops that sweep. Without QDAC current measurement (simulation of an old
 # setup) the rail currents are used instead (needs closed rails).
 LEAK_TEST = True
 LEAK_TEST_RANGE = (0.0, 2.0)   # V                                                            TODO
 LEAK_TEST_STEP = 0.1      # V between two current readings
+
+# ---- A. isolation of the rails (after the screening voltages are set) ---------------------
+# The readout is connected between an ohmic of the u-rail and one of the d-rail (the other two
+# grounded): current flows only if the hole gas connects the rails. Above ISOLATION_LIMIT,
+# ISOLATION_GATE (the screening gate between the rails) is swept towards depletion (one
+# confirmation, at most to its bound) until the current is below the limit, then
+# ISOLATION_MARGIN further. 11030_A3 at 0 V: ~16 nA between the rails (100 uV).
+ISOLATION_CHECK = True
+ISOLATION_GATE = "SM"
+ISOLATION_LIMIT = 100e-12 # A, "isolated" below this                                       TODO
+ISOLATION_STEP = 0.01     # V between two readings of the sweep
+ISOLATION_MARGIN = 0.05   # V further into depletion after the rails separated
+ISOLATION_SAMPLES = 20    # readings for the mean before and after
 
 # ---- B. turn-on ---------------------------------------------------------------------
 # If a rail already conducts at the start (always-on sample), the turn-on is searched

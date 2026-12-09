@@ -4,8 +4,10 @@
 # Run the cells one after another and look at the plots in between.
 #
 #   1. connect the instruments (DC setup or simulation) and open the session
-#   A. start state: voltages, gate currents, screening voltages (asked), rail currents
-#  A2. gate leakage test: every gate alone, its own current (QDAC) must stay small
+#   A. start state: voltages, gate currents, screening voltages (asked), isolation of the rails
+#      (current between them; if connected, SM is raised until they are isolated), rail currents
+#  A2. gate leakage test: every gate alone, its own current (QDAC) must stay below GATE_LEAK_LIMIT
+#      (a current above it gets LEAK_RECHECK_TIME to decay: charging of the lines is no leak)
 #   B. turn-on of both rails (always-on: depleting from 0 V), noise, hysteresis check, conditioning
 #   C. pinch-off of every rail gate (not the top gates)
 #   D. single dot under every plunger (toolkit corner finder + plunger sweep)
@@ -25,7 +27,9 @@
 # every gate as a slider over its full range: blue dot = present voltage, orange ring =
 # requested, band = planned sweep range (yellow: waiting for your answer, blue: running).
 # Answers: Yes / All (until the end of the current step) / No (= abort, nothing changes).
-# STOP aborts the running operation at the next gate change.
+# STOP aborts the running operation at the next gate change (also within a ramp).
+# "All gates to 0 V" (control window): asks, then ramps every gate to 0 V; while something runs:
+# STOP first, then the ramp down (asked) when the step has ended.
 # Switching the current readout to the other rail (QSwitch relays of the ohmics) is asked as well.
 # After every confirmed operation the gate currents are checked (GATE_LEAK_LIMIT).
 #

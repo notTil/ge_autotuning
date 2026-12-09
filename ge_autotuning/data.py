@@ -217,7 +217,9 @@ def writer_for(instruments_name: str, parameters: Callable[[], dict] = dict,
     """DataWriter for the DC setup ("dc", sample config.SAMPLE) or a simulation ("sim-...")."""
     if instruments_name == "dc":
         spec = cfg.SAMPLES[cfg.SAMPLE]
-        folder = Path(cfg.DATA_DIR) / safe_name(cfg.SAMPLE)
+        # DATA_DIR/<wafer>/<design>/<sample> (SAMPLES[...]["data_folder"]), else DATA_DIR/<sample key>
+        parts = Path(spec.get("data_folder") or cfg.SAMPLE).parts
+        folder = Path(cfg.DATA_DIR).joinpath(*(safe_name(p) for p in parts))
         attrs = {"Sample Name": cfg.SAMPLE, "Device Type": spec.get("device_type") or "",
                  "Wafer ID": spec.get("wafer_id") or "", "Cryostat": cfg.CRYOSTAT}
     else:

@@ -1,8 +1,11 @@
 """Steps A-C: start state, gate leakage test, turn-on of both rails, pinch-off of every rail gate.
 
 A   start_state(s)     read voltages; gate current offsets (if all gates are at 0 V) and gate currents;
-                       ask for and set the screening voltages; read both rail currents (noise only if
-                       a rail is closed)
+                       ask for and set the screening voltages; isolation check of the rails (current
+                       between them; if connected: ISOLATION_GATE towards depletion until isolated);
+                       read both rail currents (noise only if a rail is closed)
+A2  leakage test:      a gate current above GATE_LEAK_LIMIT is read again for LEAK_RECHECK_TIME
+                       (charging currents decay); only a current that stays above it is a leak.
 A2  leakage_test(s)    every gate alone over LEAK_TEST_RANGE while its own current is measured (QDAC);
                        without gate current measurement: the rail currents (needs closed rails)
 B   find_turn_on(s)    per rail:
@@ -47,6 +50,8 @@ def start_state(s: Session):
         screening = ask_screening_voltages(s)
         s.set_voltages(screening, "screening gates")
         s.progress["screening"] = screening
+        if cfg.ISOLATION_CHECK:
+            isolation_check(s)
         print(f"Bias: from the readout (about {cfg.BIAS_AT_SAMPLE * 1e6:.0f} uV at the sample; dc: the MFLI output "
               f"is switched on when it is connected to a rail).")
 
@@ -102,6 +107,70 @@ def ask_screening_voltages(s: Session) -> Dict[str, float]:
     return values
 
 
+def _mean_cross_current(s: Session, n: int) -> Tuple[float, float]:
+    values = np.array([s.read_cross_current() for _ in range(n)])
+    return float(values.mean()), float(values.std())
+
+
+def isolation_check(s: Session) -> dict:
+    """Are the two rails isolated from each other? Current between an ohmic of one rail and an
+    ohmic of the other (screening gates as set). Not isolated: ISOLATION_GATE is swept towards
+    depletion (one confirmation) until the current is below ISOLATION_LIMIT, then
+    ISOLATION_MARGIN further (within its bounds). Still connected at the bound: RuntimeError.
+    Result: progress["isolation"]; the new screening voltage also in progress["screening"]."""
+    if s.instruments.readout.cross_description() is None:
+        print("Isolation check skipped: this readout cannot measure between the rails.")
+        return {}
+    gate, limit = cfg.ISOLATION_GATE, cfg.ISOLATION_LIMIT
+    a, b = list(cfg.RAILS)[:2]
+    i, std = _mean_cross_current(s, cfg.ISOLATION_SAMPLES)
+    print(f"Current between the {a}- and the {b}-rail: {i * 1e12:+.1f} pA (noise {std * 1e12:.1f} pA, "
+          f"limit {limit * 1e12:.0f} pA) at {gate} = {s.voltage(gate):+.3f} V")
+    result = {"gate": gate, "start": s.voltage(gate), "current_start": i, "limit": limit}
+    if abs(i) < limit:
+        print(f"Rails isolated.")
+        result.update(isolated=True, voltage=s.voltage(gate), current=i, noise=std)
+        s.progress["isolation"] = result
+        return result
+
+    # sweep the separating screening gate towards depletion until the rails are isolated
+    lo, hi = cfg.bounds_of(gate)
+    end = hi if -cfg.POLARITY > 0 else lo
+    start = s.voltage(gate)
+    n = max(int(np.ceil(abs(end - start) / cfg.ISOLATION_STEP)), 1)
+    found = None
+    if s.live is not None:
+        s.live.new_plot("Isolation of the rails", f"{gate} (V)", f"I {a} -> {b} (pA)")
+    title = (f"isolation: {gate} from {start:+.3f} V towards {end:+.3f} V until the current between the "
+             f"rails < {limit * 1e12:.0f} pA, then {cfg.ISOLATION_MARGIN:+.2f} V further")
+    with s.guard.plan(title, {gate: (start, end)}):
+        with s.live_trace(f"{gate} isolation sweep", gate):
+            for v in np.linspace(start, end, n + 1)[1:]:
+                s.physical[gate].value(float(v))
+                if abs(s.read_cross_current()) < limit:
+                    found = float(v)
+                    break
+            if found is not None:
+                target = float(np.clip(found - cfg.POLARITY * cfg.ISOLATION_MARGIN, lo, hi))
+                s.physical[gate].value(target)
+    if found is None:
+        i_end, _ = _mean_cross_current(s, cfg.ISOLATION_SAMPLES)
+        result.update(isolated=False, voltage=s.voltage(gate), current=i_end)
+        s.progress["isolation"] = result
+        s.progress.save()
+        raise RuntimeError(f"Rails NOT isolated: {i_end * 1e12:+.1f} pA between them with {gate} at its bound "
+                           f"{s.voltage(gate):+.3f} V. Check the other screening gates / the bounds, then decide.")
+    i, std = _mean_cross_current(s, cfg.ISOLATION_SAMPLES)
+    print(f"Rails isolated from {gate} = {found:+.3f} V on; {gate} now {s.voltage(gate):+.3f} V: "
+          f"{i * 1e12:+.1f} pA between the rails (noise {std * 1e12:.1f} pA).")
+    if abs(i) >= limit:
+        print(f"WARNING: at {s.voltage(gate):+.3f} V the current between the rails is above the limit again.")
+    s.progress["screening"][gate] = s.voltage(gate)
+    result.update(isolated=abs(i) < limit, isolated_from=found, voltage=s.voltage(gate), current=i, noise=std)
+    s.progress["isolation"] = result
+    return result
+
+
 def measure_noise(s: Session, rails: List[str]):
     """Offset and noise of each rail current with a CLOSED rail -> the "no current" thresholds."""
     for rail in rails:
@@ -144,7 +213,9 @@ def leakage_test(s: Session, gates: List[str] = None) -> Dict[str, dict]:
             results[g] = _leak_sweep(s, g, own_current)
             r = results[g]
             print(f"  {g:5s} {r['tested_from']:+.2f} ... {r['tested_to']:+.2f} V, max |I| {r['max_current'] * 1e12:7.1f} pA"
-                  + (f"   <- LEAKS at {r['leak_at']:+.3f} V" if r["leaky"] else ""))
+                  + (f"   <- LEAKS at {r['leak_at']:+.3f} V" if r["leaky"] else "")
+                  + (f"   ({r['decayed_points']} points above the limit at first, charging current decayed)"
+                     if r["decayed_points"] else ""))
     s.progress["leakage"] = results
     s.progress.save()
     leaky = [g for g, r in results.items() if r["leaky"]]
@@ -163,14 +234,19 @@ def _leak_sweep(s: Session, g: str, own_current: bool) -> dict:
         n = max(int(np.ceil(abs(b - a) / cfg.LEAK_TEST_STEP)), 1)
         return list(np.linspace(a, b, n + 1)[1:])
 
+    limit = cfg.GATE_LEAK_LIMIT if own_current else min(s.current_threshold(r, cfg.ZERO_LEVEL) for r in cfg.RAILS)
+
     def leakage() -> float:
-        if own_current:
-            return abs(s.gate_currents([g])[g])
+        if own_current:  # above the limit: read again until the charging current has decayed
+            i = abs(s.gate_currents_settled([g], limit, report=False)[g])
+            if g in s.last_decayed:
+                result["decayed_points"] += 1
+            return i
         return max(abs(s.read_current(r) - s.current_offset(r)) for r in cfg.RAILS)
 
-    limit = cfg.GATE_LEAK_LIMIT if own_current else min(s.current_threshold(r, cfg.ZERO_LEVEL) for r in cfg.RAILS)
     path = leg(start, lo) + leg(lo, start) + leg(start, hi) + leg(hi, start)
-    result = {"tested_from": lo, "tested_to": hi, "max_current": 0.0, "leaky": False, "leak_at": None}
+    result = {"tested_from": lo, "tested_to": hi, "max_current": 0.0, "leaky": False, "leak_at": None,
+              "decayed_points": 0}
     if s.live is not None:
         s.live.new_trace(g)
     with s.guard.plan(f"leakage test {g}: alone {lo:+.2f} ... {hi:+.2f} V, then back to {start:+.3f} V", {g: (lo, hi)}):

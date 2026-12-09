@@ -63,6 +63,23 @@ class Readout(abc.ABC):
         """Lines for the confirmation question before route(rail)."""
         return [f"connect the readout to the {rail}-rail"]
 
+    # current BETWEEN the rails (isolation check of the screening gates, step A). Optional.
+    def cross_description(self) -> Optional[List[str]]:
+        """Lines for the confirmation question before connect_cross(); None if this readout
+        cannot measure between the rails."""
+        return None
+
+    @property
+    def cross_connected(self) -> bool:
+        return False
+
+    def connect_cross(self):
+        raise NotImplementedError
+
+    def read_cross(self) -> float:
+        """Current from one rail into the other (A), positive = the rails are connected."""
+        raise NotImplementedError
+
     def describe(self) -> str:
         return type(self).__name__
 
@@ -123,14 +140,39 @@ class SimulatedReadout(Readout):
         self.model = model
         self.needs_routing = one_rail_at_a_time
         self.routed = None
+        self._cross = False
+        self._rng = np.random.default_rng(1)
 
     def read(self, rail: str) -> float:
         if self.needs_routing and rail != self.routed:
             raise RuntimeError(f"Readout is connected to the {self.routed}-rail, not to the {rail}-rail.")
         return self.model.get_one_single_point(f"I_{rail}")
 
+    def route(self, rail: str):
+        self.routed, self._cross = rail, False
+
     def route_description(self, rail: str) -> List[str]:
         return [f"(simulation) connect the ohmics of the {rail}-rail to the current readout"]
+
+    def cross_description(self) -> List[str]:
+        a, b = list(cfg.RAILS)[:2]
+        return [f"(simulation) readout between an ohmic of the {a}-rail and one of the {b}-rail"]
+
+    @property
+    def cross_connected(self) -> bool:
+        return self._cross
+
+    def connect_cross(self):
+        self.routed, self._cross = None, True
+
+    def read_cross(self) -> float:
+        """Hole gas below the middle screening gate: open below sc.rail_link_off, closed above."""
+        if not self._cross:
+            raise RuntimeError("Readout is not connected between the rails.")
+        sc = self.model.sc
+        v = float(self.model.device_parameter["SM"].value())
+        x = float(np.clip(-cfg.POLARITY * (v - sc.rail_link_off) / sc.rail_link_width, -50.0, 50.0))
+        return sc.rail_link_current / (1.0 + np.exp(x)) + self._rng.normal(0.0, sc.noise_level)
 
 
 def connect_simulated(preset: str = "always_on") -> Instruments:
