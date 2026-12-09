@@ -67,7 +67,7 @@ class Session:
                                          on_zero=self._zero_from_button)
             self.guard.ui = self.control
         self.live = LiveWindow() if live_plot else None
-        self._trace: Optional[tuple] = None   # (TraceRecording, x getter) while a live trace runs, see live_trace()
+        self._trace: Optional[tuple] = None   # (TraceRecording, x getter, show) while a live trace runs, see live_trace()
         self._step_title: Optional[str] = None
 
         # --- toolkit side ----------------------------------------------------------------
@@ -259,10 +259,10 @@ class Session:
             raise RuntimeError(f"|I_{rail}| = {abs(current):.2e} A > CURRENT_ABORT = {cfg.CURRENT_ABORT:.0e} A, "
                                f"stopped. Check the device, then ramp down (cell Z).")
         if self._trace is not None:
-            recording, x_of = self._trace
+            recording, x_of, show = self._trace
             x = x_of()
-            recording.add(x, rail, current)
-            if self.live is not None:
+            recording.add(x, rail, current, self.gate_currents_now())
+            if show and self.live is not None:
                 self.live.add(x, current * 1e12)
         return current
 
@@ -305,12 +305,31 @@ class Session:
             raise RuntimeError(f"|I between the rails| = {abs(current):.2e} A > CURRENT_ABORT = "
                                f"{cfg.CURRENT_ABORT:.0e} A, stopped.")
         if self._trace is not None:
-            recording, x_of = self._trace
+            recording, x_of, show = self._trace
             x = x_of()
-            recording.add(x, "".join(cfg.RAILS), current)
-            if self.live is not None:
+            recording.add(x, "".join(cfg.RAILS), current, self.gate_currents_now())
+            if show and self.live is not None:
                 self.live.add(x, current * 1e12)
         return current
+
+    def gate_currents_now(self) -> Optional[Dict[str, float]]:
+        """Currents of ALL gates minus their offsets, without waiting (logged with every point of
+        every measurement, config.LOG_GATE_CURRENTS). None if off or not measurable."""
+        if not cfg.LOG_GATE_CURRENTS:
+            return None
+        raw = self._io.gate_currents(None)
+        if raw is None:
+            return None
+        offsets = self.progress.get("gate_current_offsets", {})
+        return {g: i - offsets.get(g, 0.0) for g, i in raw.items()}
+
+    def record_gate_currents(self):
+        """Inside live_trace: one point with only the gate currents (no rail current)."""
+        if self._trace is not None:
+            recording, x_of, _ = self._trace
+            currents = self.gate_currents_now()
+            if currents is not None:
+                recording.add(x_of(), None, None, currents)
 
     def gate_currents_settled(self, gates: Optional[List[str]] = None, limit: Optional[float] = None,
                               report: bool = True) -> Optional[Dict[str, float]]:
@@ -387,15 +406,16 @@ class Session:
         return self.progress.get("noise", {}).get(rail, {}).get("offset", 0.0)
 
     @contextlib.contextmanager
-    def live_trace(self, label: str, x_gate: str):
-        """While active, every current reading is saved (one dataset for Qimchi) and added to the
-        live window, with x = voltage of x_gate."""
+    def live_trace(self, label: str, x_gate: str, show: bool = True):
+        """While active, every current reading is saved (one dataset for Qimchi, with the
+        currents of all gates at every reading) and added to the live window (if `show`),
+        with x = voltage of x_gate."""
         title = f"{self._step_title}: {label}" if self._step_title else label
         recording = TraceRecording(x_gate)
         with self.data.record(recording, title):
-            if self.live is not None:
+            if show and self.live is not None:
                 self.live.new_trace(label)
-            self._trace = (recording, lambda: self._last_set[x_gate])
+            self._trace = (recording, lambda: self._last_set[x_gate], show)
             try:
                 yield
             finally:
@@ -467,7 +487,7 @@ class Session:
                     for j, x in enumerate(xs):
                         self.param(x_gate).value(x)
                         data[i, j] = self.read_current(rail)
-                        recording.set((i, j) if y_gate is not None else j, data[i, j])
+                        recording.set((i, j) if y_gate is not None else j, data[i, j], self.gate_currents_now())
                         if self.live is not None and y_gate is None:
                             self.live.add(x, data[i, j] * 1e12, every=5)
                     if self.live is not None and y_gate is not None:

@@ -161,6 +161,19 @@ class DCSetup:
     def channel(self, line: int):
         return getattr(self.qdac, f"ch{line:02d}")
 
+    def read_line_currents(self, lines: List[int]) -> Dict[int, float]:
+        """QDAC currents (A) of several lines with ONE query ("read? (@1,2,...)", all channels
+        measure in parallel); one query per channel if that fails."""
+        lines = sorted(set(lines))
+        try:
+            reply = self.qdac.ask("read? (@" + ",".join(str(n) for n in lines) + ")")
+            values = [float(x) for x in str(reply).split(",")]
+            if len(values) == len(lines):
+                return dict(zip(lines, values))
+        except Exception:
+            pass
+        return {n: float(self.channel(n).read_current_A()) for n in lines}
+
     def closed_relays(self) -> Set[Tuple[int, int]]:
         return set(map(tuple, self.qswitch.closed_relays()))
 
@@ -357,7 +370,11 @@ class DCGates(GateSource):
     def gate_currents(self, gates: Optional[List[str]] = None) -> Dict[str, float]:
         """Sum of the QDAC currents of the lines of each gate (A). Checks the relays first."""
         self.setup.check_relays()
-        return {g: sum(float(ch.read_current_A()) for _, ch in self._channels(g)) for g in (gates or self.names)}
+        w = self.setup.wiring
+        gates = gates or self.names
+        lines = {g: [w.pins[n] for n in w.members[g]] for g in gates}
+        currents = self.setup.read_line_currents([n for ns in lines.values() for n in ns])
+        return {g: sum(currents[n] for n in ns) for g, ns in lines.items()}
 
     # ---- start (called by the session, after a question) ---------------------
     def setup_problems(self) -> List[str]:

@@ -48,6 +48,17 @@ def _current_attrs(rail: str) -> dict:
     return {"label": f"{rail}-rail current", "unit": "A"}
 
 
+def _gate_current_attrs(gate: str) -> dict:
+    return {"label": f"{gate} gate current", "unit": "A",
+            "description": "QDAC current of the gate's lines (pads summed) minus its offset at 0 V (step A), "
+                           "read right after the rail current of the same point"}
+
+
+def gate_var(gate: str) -> str:
+    """Name of the data variable with the current of `gate` (logged at every point)."""
+    return f"I_gate_{gate}"
+
+
 # =============================================================================
 # one measurement while it runs
 # =============================================================================
@@ -93,10 +104,15 @@ class GridRecording(Recording):
         self.ys = None if y_gate is None else np.asarray(ys, dtype=float)
         shape = (len(self.xs),) if y_gate is None else (len(self.ys), len(self.xs))
         self.values = np.full(shape, np.nan)
+        self.gate_currents: Dict[str, np.ndarray] = {}   # gate -> array like values
 
-    def set(self, index, value: float):
+    def set(self, index, value: float, gate_currents: Optional[Dict[str, float]] = None):
         with self.lock:
             self.values[index] = value
+            for g, i in (gate_currents or {}).items():
+                if g not in self.gate_currents:
+                    self.gate_currents[g] = np.full(self.values.shape, np.nan)
+                self.gate_currents[g][index] = i
         self.save()
 
     def build(self) -> xr.Dataset:
@@ -105,8 +121,9 @@ class GridRecording(Recording):
         if self.y_gate is not None:
             coords[self.y_gate] = (self.y_gate, self.ys, _voltage_attrs(self.y_gate))
             dims = (self.y_gate, self.x_gate)
-        return xr.Dataset({f"I_{self.rail}": (dims, self.values, _current_attrs(self.rail))},
-                          coords=coords, attrs=self.attrs)
+        data = {f"I_{self.rail}": (dims, self.values, _current_attrs(self.rail))}
+        data.update({gate_var(g): (dims, v, _gate_current_attrs(g)) for g, v in self.gate_currents.items()})
+        return xr.Dataset(data, coords=coords, attrs=self.attrs)
 
 
 class TraceRecording(Recording):
@@ -118,16 +135,22 @@ class TraceRecording(Recording):
         self.x_gate = x_gate
         self.x, self.t = [], []
         self.currents: Dict[str, list] = {}
+        self.gate_currents: Dict[str, list] = {}
         self._t0 = time.monotonic()
 
-    def add(self, x: float, rail: str, current: float):
+    def add(self, x: float, rail: Optional[str], current: Optional[float],
+            gate_currents: Optional[Dict[str, float]] = None):
+        """One reading. rail None: only the gate currents (e.g. the leakage test)."""
         with self.lock:
             self.x.append(float(x))
             self.t.append(time.monotonic() - self._t0)
-            if rail not in self.currents:
-                self.currents[rail] = [np.nan] * (len(self.x) - 1)
-            for r, values in self.currents.items():
-                values.append(float(current) if r == rail else np.nan)
+            n = len(self.x)
+            for table, new in ((self.currents, {} if rail is None else {rail: current}),
+                               (self.gate_currents, gate_currents or {})):
+                for key in new:
+                    table.setdefault(key, [np.nan] * (n - 1))
+                for key, values in table.items():
+                    values.append(float(new[key]) if key in new else np.nan)
         self.save()
 
     def save(self, force: bool = False):
@@ -139,6 +162,8 @@ class TraceRecording(Recording):
         coords = {g: (g, np.array(self.x, dtype=float), _voltage_attrs(g)),
                   "time": (g, np.array(self.t, dtype=float), {"label": "Time since start", "unit": "s"})}
         data = {f"I_{r}": (g, np.array(v, dtype=float), _current_attrs(r)) for r, v in self.currents.items()}
+        data.update({gate_var(gate): (g, np.array(v, dtype=float), _gate_current_attrs(gate))
+                     for gate, v in self.gate_currents.items()})
         return xr.Dataset(data, coords=coords, attrs=self.attrs)
 
 

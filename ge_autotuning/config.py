@@ -100,7 +100,7 @@ SAMPLES = {
         "ohmics": {"u": ("UO1", "UO2"), "d": ("DO1", "DO2")},
         "max_voltage": {"screening": 1.0, "rail": 3.0},
         "wafer_id": "IHPCVD11030",     # metadata of the data files (Qimchi)
-        "data_folder": None,           # in DATA_DIR, like r"IHPCVD11\DQD_v6\052_1_A1"; None: DATA_DIR\<key>  TODO
+        "data_folder": r"IHPCVD11\DQD_v6\030_1_A3",  # in DATA_DIR: <wafer series>\<design>\<sample>
         "device_type": "DQD",
     },
     "022_2_A2": {
@@ -177,6 +177,10 @@ CURRENT_ABORT = 50e-9     # A, stop everything if the rail current |I| exceeds t
 GATE_LEAK_LIMIT = 20e-9   # A, |I_gate - offset| staying above this = leakage -> stop       TODO
 GATE_CURRENT_SETTLE = 1.0 # s, wait before reading gate currents (cable charging after a step)
 LEAK_RECHECK_TIME = 10.0  # s, a current above the limit gets this long to decay
+# The currents of ALL gates (minus offsets) are saved with every point of every measurement
+# (variables I_gate_<gate> in each data file): leakage can be found afterwards. DC: one QDAC
+# query for all channels per point (~ tens of ms).
+LOG_GATE_CURRENTS = True
 
 # =============================================================================
 # 5. Tuning parameters

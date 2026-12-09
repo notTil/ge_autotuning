@@ -249,11 +249,14 @@ def _leak_sweep(s: Session, g: str, own_current: bool) -> dict:
               "decayed_points": 0}
     if s.live is not None:
         s.live.new_trace(g)
-    with s.guard.plan(f"leakage test {g}: alone {lo:+.2f} ... {hi:+.2f} V, then back to {start:+.3f} V", {g: (lo, hi)}):
+    with s.guard.plan(f"leakage test {g}: alone {lo:+.2f} ... {hi:+.2f} V, then back to {start:+.3f} V", {g: (lo, hi)}), \
+            s.live_trace(f"leakage {g}", g, show=False):      # saved: the currents of all gates at every point
         try:
             for v in path:
                 s.physical[g].value(float(v))
                 i = leakage()
+                if own_current:
+                    s.record_gate_currents()
                 result["max_current"] = max(result["max_current"], i)
                 if s.live is not None:
                     s.live.add(v, i * 1e12, every=1)

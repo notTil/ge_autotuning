@@ -19,7 +19,8 @@
 #
 # Sample, lines, instruments, safety limits, tuning parameters: ge_autotuning/config.py
 # New setup or new sample: run check_setup.py first (instruments, wiring, ohmics at 0 V).
-# Data: every scan and live trace is saved for Qimchi in config.DATA_DIR (simulation: data_sim/).
+# Data: every scan and live trace is saved for Qimchi in config.DATA_DIR (simulation: data_sim/),
+# with the currents of ALL gates at every point (I_gate_<gate>): leakage can be checked afterwards.
 # How each step works: ge_autotuning/bringup.py, single_dots.py, sensor.py
 #
 # SAFETY: every change of gate voltages has to be confirmed. One question covers
