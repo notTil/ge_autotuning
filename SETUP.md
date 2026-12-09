@@ -55,8 +55,13 @@ Not on PyPI:
   cloned in section 1, installed into the venv from the autotuning_Ge folder:
 
   ```
+  $env:BEZIER_NO_EXTENSION = "true"
+  $env:BEZIER_IGNORE_VERSION_CHECK = "true"
   pip install -e ..\tuning_toolkit
   ```
+
+  The two lines are needed on Python 3.13: `bezier` (pulled by simcats) has no 3.13 wheels and
+  refuses 3.13; this installs its pure-Python version. Tested: simulation A-H on 3.13.
 
   It pulls `scannd` (git-ce.rwth-aachen.de) and `simcats` (GitHub) during the install.
 
