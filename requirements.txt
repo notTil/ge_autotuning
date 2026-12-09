@@ -1,0 +1,26 @@
+# Python >= 3.13 (qimchi-connect needs it). In the project folder:
+#   py -3.13 -m venv .venv
+#   .venv\Scripts\activate
+#   pip install -r requirements.txt
+# plus the two packages that are not on PyPI (see SETUP.md):
+#   qcdrivers       group package (QDac2, Lockin), install as on the dipper PC
+#   tuning_toolkit  git clone https://git-ce.rwth-aachen.de/qutech/frameworks/tuning_toolkit
+#                   pip install -e tuning_toolkit
+
+numpy
+scipy
+matplotlib
+xarray
+zarr
+PySide6
+ipykernel
+
+# instruments (DC setup)
+pyvisa
+pyvisa-py
+pyserial
+qcodes
+qcodes_contrib_drivers
+
+# Qimchi Live panel (the data files are written without it as well)
+qimchi-connect

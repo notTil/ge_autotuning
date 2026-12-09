@@ -1,0 +1,487 @@
+"""DC setup: QDAC-II (gates), QSwitch (relays), MFLI (current of one rail at a time).
+
+Wiring (as in the 4 K dipper): carrier pin n = QSwitch line n = QDAC channel n.
+QSwitch taps of a line: 0 = ground, 9 = QDAC, 1..8 = breakouts (BNC). The relays are in one
+of these states:
+
+    every gate line                -> QDAC (tap 9), always
+    ohmics, unbonded pins          -> ground (tap 0)
+    MFLI on rail r (or on no rail) -> input ohmic of r  -> breakout of the MFLI current input
+                                      output ohmic of r -> breakout of the MFLI output
+    (setup check: the MFLI on any two ohmics, connect_mfli((input, output)))
+
+Gates never leave the QDAC, so connecting the MFLI to other ohmics never touches a gate.
+Switching: MFLI output off, open the relays that change, then close the new ones (the
+driver alone closes before it opens), read the relays back, MFLI output on again.
+The relays are also read back before every gate-current reading; if they differ from the
+state set here, the MFLI output goes off and everything stops.
+
+    logical gate (config)  ->  bond-map names  ->  pin = QSwitch line = QDAC channel
+    "UT"                   ->  UT1, UT2            (two top gates, always set together)
+    "SU"                   ->  US1, US2            (two pads of one electrode)
+    "UP1"                  ->  UP1
+    rail "u"               ->  MFLI input UO1, MFLI output UO2
+
+Start (connect_dc): opens the instruments and switches nothing. Then
+  - all 24 QDAC channels at 0 V -> the session asks, then DCSetup.initialise()
+  - channels not at 0 V (e.g. kernel restart during the tuning) and the relays are in one of
+    the states above -> that state is taken over as it is
+  - otherwise: error, nothing is switched.
+Running cell 1 again reuses the open instruments of this Python kernel.
+
+Drivers: QDac2 and Lockin from the group package qcdrivers, QSwitch from qcodes_contrib_drivers.
+"""
+
+import cmath
+import itertools
+import math
+import time
+from typing import Dict, List, Optional, Set, Tuple
+
+from . import config as cfg
+from .instruments import GateSource, Instruments, Readout
+
+GROUND, QDAC = 0, 9      # QSwitch taps
+N_LINES = 24
+ZERO_V = 1e-6            # |V| at or below this counts as 0 V for the start checks
+ADC_CURRENT = 1          # MFLI demods[0].adcselect: 0 = Sig In 1 (voltage), 1 = Curr In 1 (current)
+MFLI_ON_WAIT = 0.3       # s after the MFLI output is switched on
+
+_SETUP = None            # DCSetup of this kernel (cell re-run: the instruments are open already)
+
+
+# =============================================================================
+# wiring of one sample (config.SAMPLES), checked before any hardware access
+# =============================================================================
+class Wiring:
+    def __init__(self, sample: str):
+        if sample not in cfg.SAMPLES:
+            raise ValueError(f"config.SAMPLE = {sample!r} is not in config.SAMPLES ({list(cfg.SAMPLES)}).")
+        spec = cfg.SAMPLES[sample]
+        where = f"config.SAMPLES[{sample!r}]"
+        self.sample, self.description = sample, spec.get("description", "")
+        self.hardware = dict(spec["hardware"])
+
+        pins = spec.get("pins")
+        if not pins:
+            raise ValueError(f"{where}['pins'] is empty: enter the bond map of this sample.")
+        bad = {n: p for n, p in pins.items() if type(p) is not int or not 1 <= p <= N_LINES}
+        if bad:
+            raise ValueError(f"{where}['pins']: pins must be integers 1..{N_LINES}: {bad}")
+        if len(set(pins.values())) != len(pins):
+            raise ValueError(f"{where}['pins']: two names on the same pin.")
+        self.pins: Dict[str, int] = dict(pins)
+
+        # logical gates -> bond-map names
+        self.members = {g: list(spec.get("gate_pins", {}).get(g, [g])) for g in cfg.GATE_NAMES}
+        unknown = {g: [n for n in ns if n not in pins] for g, ns in self.members.items()}
+        unknown = {g: ns for g, ns in unknown.items() if ns}
+        if unknown:
+            raise ValueError(f"{where}: no pin for {unknown}. Known names: {sorted(pins)}. "
+                             f"Fix 'gate_pins' or 'pins'.")
+
+        # ohmics: rail -> (MFLI input, MFLI output)
+        self.ohmics: Dict[str, Tuple[str, str]] = {}
+        for rail in cfg.RAILS:
+            pair = tuple(spec.get("ohmics", {}).get(rail, ()))
+            if len(pair) != 2 or pair[0] == pair[1] or not set(pair) <= set(pins):
+                raise ValueError(f"{where}['ohmics'][{rail!r}] must be two different names of 'pins', got {pair}.")
+            self.ohmics[rail] = pair
+
+        used = [n for ns in self.members.values() for n in ns] + [n for p in self.ohmics.values() for n in p]
+        twice = sorted({n for n in used if used.count(n) > 1})
+        if twice:
+            raise ValueError(f"{where}: names used twice (two logical gates, or gate and ohmic): {twice}")
+        self.unused = sorted(set(pins) - set(used))          # bonded, but grounded (no role here)
+        self.gate_lines = sorted(pins[n] for ns in self.members.values() for n in ns)
+
+        # hard voltage limit of every logical gate
+        limits = spec["max_voltage"]
+        self.max_voltage = {g: float(limits["screening" if g in cfg.SCREENING_GATES else "rail"])
+                            for g in cfg.GATE_NAMES}
+        for g, limit in self.max_voltage.items():
+            lo, hi = cfg.bounds_of(g)
+            if max(abs(lo), abs(hi)) > limit:
+                print(f"WARNING: bounds of {g} ({lo:+.2f}, {hi:+.2f}) V exceed max_voltage {limit:g} V "
+                      f"of {where}; values beyond it are refused.")
+
+        # MFLI breakouts
+        hw = self.hardware
+        breakouts = [hw["mfli_input_breakout"], hw["mfli_output_breakout"]]
+        if any(type(b) is not int or not 1 <= b <= 8 for b in breakouts) or breakouts[0] == breakouts[1]:
+            raise ValueError(f"MFLI breakouts must be two different integers 1..8, got {breakouts}.")
+
+    @property
+    def ohmic_names(self) -> List[str]:
+        return [n for pair in self.ohmics.values() for n in pair]
+
+    def relay_plan(self, pair: Optional[Tuple[str, str]]) -> Set[Tuple[int, int]]:
+        """Closed relays (line, tap) of all 24 lines with the MFLI on the ohmics `pair` =
+        (input, output), None: on no ohmics."""
+        taps = {line: GROUND for line in range(1, N_LINES + 1)}
+        for line in self.gate_lines:
+            taps[line] = QDAC
+        if pair is not None:
+            inp, out = pair
+            if inp == out or not {inp, out} <= set(self.ohmic_names):
+                raise ValueError(f"The MFLI can only be connected to two different ohmics {self.ohmic_names}, "
+                                 f"got {pair}.")
+            taps[self.pins[inp]] = self.hardware["mfli_input_breakout"]
+            taps[self.pins[out]] = self.hardware["mfli_output_breakout"]
+        return set(taps.items())
+
+    def tap_name(self, tap: int) -> str:
+        if tap == GROUND:
+            return "ground"
+        if tap == QDAC:
+            return "QDAC"
+        role = {self.hardware["mfli_input_breakout"]: "MFLI input",
+                self.hardware["mfli_output_breakout"]: "MFLI output"}.get(tap, "?")
+        return f"breakout {tap} ({role})"
+
+
+# =============================================================================
+# the instruments and the relay state
+# =============================================================================
+class DCSetup:
+    """QDAC, QSwitch, MFLI of one sample. `pair`: the ohmics (input, output) on the MFLI,
+    `routed`: the rail of that pair. `ready`: relays and MFLI were set by initialise() (or
+    taken over) and are as expected."""
+
+    def __init__(self, wiring: Wiring, qdac, qswitch, mfli):
+        self.wiring, self.qdac, self.qswitch, self.mfli = wiring, qdac, qswitch, mfli
+        self.ready = False
+        self.pair: Optional[Tuple[str, str]] = None
+
+    @property
+    def routed(self) -> Optional[str]:
+        return next((r for r, p in self.wiring.ohmics.items() if p == self.pair), None)
+
+    # ---- low level -----------------------------------------------------------
+    def channel(self, line: int):
+        return getattr(self.qdac, f"ch{line:02d}")
+
+    def closed_relays(self) -> Set[Tuple[int, int]]:
+        return set(map(tuple, self.qswitch.closed_relays()))
+
+    def channels_not_at_zero(self) -> Dict[int, float]:
+        values = {n: float(self.channel(n).dc_constant_V()) for n in range(1, N_LINES + 1)}
+        return {n: v for n, v in values.items() if not abs(v) <= ZERO_V}     # NaN counts as not 0
+
+    def _fail(self, text: str):
+        self.ready = False
+        self.mfli.on(False)
+        raise RuntimeError(text + " The MFLI output was switched off. Check the QSwitch, then run cell 1 again.")
+
+    def check_relays(self):
+        """Raise (MFLI output off) unless the relays are in the state set by this code."""
+        if not self.ready:
+            raise RuntimeError("DC setup not initialised (or stopped after an error): run cell 1 again.")
+        expected, actual = self.wiring.relay_plan(self.pair), self.closed_relays()
+        if actual != expected:
+            self._fail(f"QSwitch state mismatch: closed but not expected {sorted(actual - expected)}, "
+                       f"expected but open {sorted(expected - actual)}.")
+
+    def _switch_to(self, target: Set[Tuple[int, int]]):
+        """Break before make: open what changes, then close the new relays, then read back."""
+        actual = self.closed_relays()
+        self.qswitch.closed_relays(sorted(actual & target))
+        self.qswitch.closed_relays(sorted(target))
+        if self.closed_relays() != target:
+            self._fail(f"QSwitch did not reach the planned state {sorted(target)}.")
+
+    # ---- start / routing / end -----------------------------------------------
+    def initialise_plan(self) -> List[str]:
+        """What initialise() does (for the question before it)."""
+        hw = self.wiring.hardware
+        return ["QSwitch: every gate line to the QDAC (all channels are at 0 V), ohmics and "
+                "unbonded pins to ground (old relays open before new ones close)",
+                f"MFLI: output off; {cfg.MFLI_FREQUENCY:g} Hz, amplitude {cfg.MFLI_AMPLITUDE * 1e6:g} uV, "
+                f"time constant {cfg.MFLI_TIME_CONSTANT * 1e3:g} ms (order {cfg.MFLI_FILTER_ORDER}), "
+                f"current input range {cfg.MFLI_CURRENT_RANGE * 1e9:g} nA. Connected to ohmics later, "
+                f"after a question (breakouts {hw['mfli_input_breakout']} input / {hw['mfli_output_breakout']} output)",
+                f"QDAC: current measurement range {cfg.QDAC_CURRENT_RANGE!r} on all channels"]
+
+    def initialise(self):
+        """From all QDAC channels at 0 V: gate lines on the QDAC, the rest grounded, MFLI set up
+        with its output off and connected to no ohmics."""
+        self.ready = False
+        self.mfli.on(False)
+        nonzero = self.channels_not_at_zero()
+        if nonzero:
+            raise RuntimeError("QDAC channels not at 0 V: " + channel_list(nonzero)
+                               + ". Ramp them to 0 V before initialising.")
+        hw = self.wiring.hardware
+        self.qswitch.error_indicator("on")
+        self.qswitch.auto_save("off")
+        self.qswitch.arrange(lines=dict(self.wiring.pins),
+                             breakouts={"mfli_curr": hw["mfli_input_breakout"], "mfli_out": hw["mfli_output_breakout"]})
+        self._switch_to(self.wiring.relay_plan(None))
+        self.pair = None
+        for n in range(1, N_LINES + 1):
+            self.channel(n).measurement_range(cfg.QDAC_CURRENT_RANGE)
+        m = self.mfli
+        m.frequency(cfg.MFLI_FREQUENCY)
+        m.demods[0].adcselect(ADC_CURRENT)
+        m.order(cfg.MFLI_FILTER_ORDER)
+        m.tc(cfg.MFLI_TIME_CONSTANT)
+        m.sinc(cfg.MFLI_SINC)
+        m.amplitude(cfg.MFLI_AMPLITUDE)
+        m.currin_range(cfg.MFLI_CURRENT_RANGE)
+        self.ready = True
+
+    def connect_mfli(self, pair: Optional[Tuple[str, str]]):
+        """MFLI to the ohmics `pair` = (input, output), None: to no ohmics (output stays off).
+        The gates stay on the QDAC."""
+        self.wiring.relay_plan(pair)                 # raises for anything but two ohmics
+        self.check_relays()
+        self.mfli.on(False)
+        self.ready = False
+        self._switch_to(self.wiring.relay_plan(pair))
+        self.pair = None if pair is None else tuple(pair)
+        if pair is not None:
+            self.mfli.on(True)
+            time.sleep(MFLI_ON_WAIT)
+        self.ready = True
+
+    def route(self, rail: Optional[str]):
+        """MFLI to the ohmics of `rail` (None: to no ohmics)."""
+        self.connect_mfli(None if rail is None else self.wiring.ohmics[rail])
+
+    def read_mfli(self) -> complex:
+        """One MFLI reading as complex current X + iY (A), P in degrees. Not scaled or sign-corrected."""
+        return float(self.mfli.R()) * cmath.exp(1j * math.radians(float(self.mfli.P())))
+
+    def _known_state(self) -> Tuple[bool, Optional[Tuple[str, str]]]:
+        """(True, pair) if the present relays are in a state of this code, else (False, None)."""
+        actual = self.closed_relays()
+        for pair in [None, *itertools.permutations(self.wiring.ohmic_names, 2)]:
+            if actual == self.wiring.relay_plan(pair):
+                return True, pair
+        return False, None
+
+    def relay_state(self) -> str:
+        """Description of the present relays. Reads only."""
+        known, pair = self._known_state()
+        if known:
+            return ("gates on the QDAC, MFLI on no ohmics" if pair is None
+                    else f"gates on the QDAC, MFLI on {pair[0]} (input) / {pair[1]} (output)")
+        actual = self.closed_relays()
+        if actual == {(line, GROUND) for line in range(1, N_LINES + 1)}:
+            return "all 24 lines grounded (e.g. after switching on; initialise connects the gates)"
+        not_ground = ", ".join(f"line {n} -> {self.wiring.tap_name(t)}" for n, t in sorted(actual) if t != GROUND)
+        return f"not a state of this code; not grounded: {not_ground or 'none'}"
+
+    def take_over(self) -> Optional[str]:
+        """If the closed relays are in one of the states of this code, take that state over
+        (nothing is switched). Returns its description, or None."""
+        known, pair = self._known_state()
+        if not known:
+            return None
+        self.pair, self.ready = pair, True
+        return self.relay_state()
+
+    def close(self):
+        """Close the connections (nothing is switched), e.g. so another Python process can open them."""
+        global _SETUP
+        for instrument in (self.mfli, self.qswitch, self.qdac):
+            instrument.close()
+        self.ready = False
+        if _SETUP is self:
+            _SETUP = None
+
+    def shutdown(self):
+        """End of the day: MFLI output off, every line grounded, instruments closed.
+        The gates must be at 0 V already (cell Z); no gate voltage is changed here."""
+        at_v = {n: v for n, v in self.channels_not_at_zero().items() if n in self.wiring.gate_lines}
+        if at_v:
+            raise RuntimeError("Gate lines not at 0 V: " + channel_list(at_v) + ". Run cell Z first.")
+        self.mfli.on(False)
+        self.ready = False
+        self._switch_to({(line, GROUND) for line in range(1, N_LINES + 1)})
+        self.close()
+        print("MFLI output off, all lines grounded, instruments closed.")
+
+    def print_mapping(self):
+        w = self.wiring
+        name_of = {p: n for n, p in w.pins.items()}
+        gate_of = {n: g for g, ns in w.members.items() for n in ns}
+        taps = dict(w.relay_plan(self.pair))
+        print("pin  name  gate  QSwitch")
+        for line in range(1, N_LINES + 1):
+            name = name_of.get(line, "-")
+            print(f"{line:3d}  {name:4s}  {gate_of.get(name, ''):4s}  {w.tap_name(taps[line])}")
+        for rail, (inp, out) in w.ohmics.items():
+            print(f"{rail}-rail: MFLI input {inp} (pin {w.pins[inp]}), output {out} (pin {w.pins[out]})")
+        if w.unused:
+            print(f"bonded, but no role here (grounded): {w.unused}")
+
+
+def channel_list(values: Dict[int, float]) -> str:
+    return ", ".join(f"ch{n:02d} {v:+.4f} V" for n, v in values.items())
+
+
+# =============================================================================
+# gates
+# =============================================================================
+class DCGates(GateSource):
+    """Logical gates on the QDAC; the bond-map names of one gate are set together."""
+
+    setup_title = "Initialise the DC setup (all QDAC channels are at 0 V)"
+
+    def __init__(self, setup: DCSetup):
+        self.setup = setup
+        self.names = list(cfg.GATE_NAMES)
+
+    def _channels(self, gate: str):
+        w = self.setup.wiring
+        return [(n, self.setup.channel(w.pins[n])) for n in w.members[gate]]
+
+    def get(self, gate: str) -> float:
+        values = [(n, float(ch.dc_constant_V())) for n, ch in self._channels(gate)]
+        if max(v for _, v in values) - min(v for _, v in values) > 1e-3:
+            print(f"WARNING: the lines of {gate} are at different voltages: "
+                  + ", ".join(f"{n} {v:+.4f} V" for n, v in values))
+        return values[0][1]
+
+    def set(self, gate: str, value: float):
+        if not self.setup.ready:
+            raise RuntimeError("DC setup not initialised (or stopped after an error): run cell 1 again.")
+        limit = self.setup.wiring.max_voltage[gate]
+        if not math.isfinite(value) or abs(value) > limit:
+            raise ValueError(f"{gate}: {value!r} V refused, |V| must stay within {limit:g} V "
+                             f"(config.SAMPLES[...]['max_voltage']).")
+        for _, ch in self._channels(gate):
+            ch.dc_constant_V(float(value))
+
+    def gate_currents(self, gates: Optional[List[str]] = None) -> Dict[str, float]:
+        """Sum of the QDAC currents of the lines of each gate (A). Checks the relays first."""
+        self.setup.check_relays()
+        return {g: sum(float(ch.read_current_A()) for _, ch in self._channels(g)) for g in (gates or self.names)}
+
+    # ---- start (called by the session, after a question) ---------------------
+    def setup_problems(self) -> List[str]:
+        """What initialise() will do if the setup is not ready yet (else [])."""
+        return [] if self.setup.ready else self.setup.initialise_plan()
+
+    def fix_setup(self):
+        self.setup.initialise()
+        self.setup.print_mapping()
+
+    def describe(self) -> str:
+        w = self.setup.wiring
+        return "QDAC-II via QSwitch: " + ", ".join(
+            f"{g}=" + "+".join(f"{n}({w.pins[n]})" for n in ns) for g, ns in w.members.items())
+
+
+# =============================================================================
+# readout: MFLI on the ohmics of one rail
+# =============================================================================
+class DCReadout(Readout):
+    needs_routing = True
+
+    def __init__(self, setup: DCSetup):
+        self.setup = setup
+
+    @property
+    def routed(self) -> Optional[str]:
+        return self.setup.routed
+
+    def route_description(self, rail: str) -> List[str]:
+        w, hw = self.setup.wiring, self.setup.wiring.hardware
+        out = []
+        for r, (a, b) in w.ohmics.items():
+            if r != rail:
+                out.append(f"{r}-rail ohmics {a} (pin {w.pins[a]}), {b} (pin {w.pins[b]}) -> ground")
+        inp, op = w.ohmics[rail]
+        out.append(f"{inp} (pin {w.pins[inp]}) -> MFLI current input (breakout {hw['mfli_input_breakout']})")
+        out.append(f"{op} (pin {w.pins[op]}) -> MFLI output (breakout {hw['mfli_output_breakout']}), "
+                   f"MFLI output on afterwards ({cfg.MFLI_AMPLITUDE * 1e6:g} uV)")
+        out.append("(MFLI output off while switching; old relays open before new ones close)")
+        return out
+
+    def route(self, rail: str):
+        self.setup.route(rail)
+
+    def read(self, rail: str) -> float:
+        if rail != self.routed:
+            raise RuntimeError(f"The MFLI is connected to the {self.routed}-rail, not to the {rail}-rail.")
+        if not self.setup.ready:
+            raise RuntimeError("DC setup not initialised (or stopped after an error): run cell 1 again.")
+        z = self.setup.read_mfli()
+        value = abs(z) if cfg.MFLI_QUANTITY == "r" else z.real
+        return cfg.CURRENT_SIGN * value * cfg.TO_AMPERE
+
+    def describe(self) -> str:
+        return f"MFLI ({cfg.MFLI_QUANTITY.upper()}) via QSwitch, connected to: {self.routed or 'no rail'}"
+
+
+# =============================================================================
+# connect
+# =============================================================================
+def _open_instruments(hw: dict):
+    try:
+        from qcdrivers.qdevil.qdac2 import QDac2
+        from qcdrivers.squad.helpers import Lockin
+        from qcodes_contrib_drivers.drivers.QDevil import QSwitch
+    except ImportError as e:
+        raise ImportError(f"Instrument driver missing ({e}). The DC setup needs the packages "
+                          "qcdrivers (QDac2, Lockin) and qcodes_contrib_drivers (QSwitch).") from None
+    opened = []
+    try:
+        qdac = QDac2(name="qdac", address=hw["qdac_address"])
+        opened.append(qdac)
+        qswitch = QSwitch.QSwitch("qswitch", visalib=hw.get("qswitch_visalib"), address=hw["qswitch_address"])
+        opened.append(qswitch)
+        mfli = Lockin(name="mfli", address=hw["mfli_host"], serial=hw["mfli_serial"])
+        opened.append(mfli)
+    except BaseException:
+        for instrument in reversed(opened):
+            instrument.close()
+        raise
+    return qdac, qswitch, mfli
+
+
+def open_setup(sample: str) -> DCSetup:
+    """Open (or reuse) the instruments for `sample`. Switches nothing."""
+    global _SETUP
+    wiring = Wiring(sample)                        # all config checks before any hardware access
+    if _SETUP is not None and _SETUP.wiring.sample != sample:
+        raise RuntimeError(f"Sample {_SETUP.wiring.sample} is connected in this Python kernel. "
+                           f"Ramp it down (cell Z, then shutdown), or close() it, then connect {sample}.")
+    if _SETUP is None:
+        _SETUP = DCSetup(wiring, *_open_instruments(wiring.hardware))
+    else:
+        print("Instruments already open in this kernel: reused.")
+        _SETUP.wiring = wiring                     # config may have been edited
+        if _SETUP.ready:
+            _SETUP.check_relays()
+    setup = _SETUP
+
+    if not setup.ready:
+        nonzero = setup.channels_not_at_zero()
+        if nonzero:
+            taken = setup.take_over()
+            if taken is None:
+                raise RuntimeError("QDAC channels not at 0 V (" + channel_list(nonzero) + ") and the QSwitch "
+                                   "relays are in no state of this code. Nothing was switched. Ramp these "
+                                   "channels to 0 V (QDAC) and run cell 1 again.")
+            print(f"QSwitch relays taken over as they are ({taken}); nothing switched. "
+                  f"Channels not at 0 V: {sorted(nonzero)}. MFLI settings and output left as they are.")
+        # all at 0 V: the session asks, then initialise() (DCGates.setup_problems / fix_setup)
+    return setup
+
+
+def connect_dc(sample: str) -> Instruments:
+    """Instruments for the tuning session. Switches nothing."""
+    setup = open_setup(sample)
+    wiring = setup.wiring
+    gates, readout = DCGates(setup), DCReadout(setup)
+    print(f"Sample {sample} ({wiring.description})")
+    print("  " + gates.describe())
+    for r, (inp, out) in wiring.ohmics.items():
+        print(f"  {r}-rail: MFLI input {inp} (pin {wiring.pins[inp]}), output {out} (pin {wiring.pins[out]})")
+    if wiring.unused:
+        print(f"  bonded, but no role here (grounded): {wiring.unused}")
+    print("  " + readout.describe())
+    return Instruments(name="dc", gates=gates, readout=readout, backend=setup)

@@ -1,0 +1,11 @@
+# environment: every PC has its own (requirements.txt)
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# data and results stay on the PC that measured them (real data: config.DATA_DIR)
+results/
+data_sim/
+tuning_framework/
+*.zarr/

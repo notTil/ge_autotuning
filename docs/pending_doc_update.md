@@ -1,0 +1,24 @@
+# Noch nicht im gemeinsamen Dokument "Dot Tuning – Research Notes" (Stand 2026-12-09)
+
+Der Claude-Docs-Connector war in den Sitzungen vom 07.–09.12. nicht verbunden. Diese Punkte gehören
+in "Umsetzungsstand im Code" bzw. "Offene Fragen & nächste Schritte"; danach diese Datei löschen.
+
+## Umsetzungsstand im Code
+
+| Schritt | Datei | Stand | Grundlage |
+|---|---|---|---|
+| Hardware Dilution Fridge: QDAC-II + QSwitch + MFLI, eigenständig (nur Treiber importiert, kein Dipper-Skript) | `ge_autotuning/hardware_dc.py` | fertig, mit nachgebauten Treibern getestet, noch nicht an echten Geräten | Schaltlogik (break before make, Relais zurücklesen) wie im getesteten Dipper-Skript `quantum_dot_qswitch.py` |
+| Bondmap DQD_A1, logische Gates (UT = UT1+UT2, SU = US1+US2, SM = MS2, SD = DS1+DS2), Ströme der Pad-Paare addiert | `config.py` (`PINS_DQD_A1`, `SAMPLES`) | fertig | Kurzschluss der Screening-Pads auf dem Chip (SU1–SU2, SM1–SM2, SD1–SD2) |
+| Always-on-Proben: Turn-on durch Verarmen ab 0 V | `bringup.py` (B) | fertig, Simulation | Vorcharakterisierung bei 4 K: Rails schnüren bei ~+1,05…+1,15 V ab |
+| Gate-Leckstrom relativ zu den QDAC-Offsets bei 0 V, Grenze 2 nA, 0,5 s Wartezeit (Kabel umladen) | `session.py`, `bringup.py` (A, A2) | fertig | QDAC-Offsets bis einige nA; 2 nA wie in der Schwellensuche der Dipper-Messungen |
+| Messwert X = R·cos P, Vorzeichenprüfung (`CURRENT_SIGN`) | `hardware_dc.py`, `bringup.py` | fertig | – |
+| Setup-Check bei 0 V: Geräte, QDAC-Ströme, MFLI zwischen allen Ohmic-Paaren | `check_setup.py` | fertig, mit nachgebauten Treibern getestet | Ohmic-Survey der Dipper-Messungen |
+| Auslesen austauschbar (später RF) | `instruments.py` (GateSource / Readout) | fertig | – |
+| Messdaten für Qimchi: jeder Scan und jede Live-Kurve als Zarr-Datensatz (Layout wie qanary), live über qimchi-connect | `ge_autotuning/data.py` | fertig, Dateien in der Simulation getestet; Live-Panel ungetestet (braucht Python ≥ 3.13) | Qimchi-Doku „custom datasets“ / „live measurements“ |
+
+## Offene Fragen & nächste Schritte
+
+- Zweite Probe im Fridge: Bondmap und Verkabelung (DQD_A1 belegt 23 der 24 QSwitch-Leitungen).
+- Fridge-Werte: COM-Ports, MFLI-Seriennummer, Breakouts; `CURRENT_SIGN` aus dem Setup-Check.
+- Verbinden die Lochgase der beiden Rails bei Screening = 0 V? (Setup-Check: Ohmic-Paare über die Rails)
+- RF-Auslese als neue Readout-Klasse.
