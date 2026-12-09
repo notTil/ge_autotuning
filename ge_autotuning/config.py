@@ -89,7 +89,7 @@ PINS_DQD_A1 = {
 #                bounds in section 4: screening gates / all other gates
 SAMPLES = {
     "11030_A3": {
-        "description": "IHPCVD11030 A3, always on (?)",
+        "description": "IHPCVD11030 A3, always on (setup check: all ohmic pairs ~16 nA at 0 V)",
         "hardware": HARDWARE_FRIDGE,
         "pins": PINS_11030_A3,
         "gate_pins": {

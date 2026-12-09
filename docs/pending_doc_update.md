@@ -18,7 +18,7 @@ in "Umsetzungsstand im Code" bzw. "Offene Fragen & nächste Schritte"; danach di
 
 ## Offene Fragen & nächste Schritte
 
-- Im Fridge ist IHPCVD11030 A3 (nicht 022_2_A2): ist sie auch always-on? Screening-Vorschlag und Turn-on-Erwartung stammen von 022_2_A2 bei 4 K.
+- Im Fridge ist IHPCVD11030 A3 (nicht 022_2_A2), always-on (leitet bei 0 V). Screening-Vorschlag und Turn-on-Erwartung stammen von 022_2_A2 bei 4 K.
 - Fridge-Werte: COM-Ports, MFLI-Seriennummer, Breakouts; `CURRENT_SIGN` aus dem Setup-Check.
-- Verbinden die Lochgase der beiden Rails bei Screening = 0 V? (Setup-Check: Ohmic-Paare über die Rails)
+- Lochgase der beiden Rails bei Screening = 0 V verbunden: ja (11030_A3, Setup-Check 09.12.: alle 6 Ohmic-Paare ~16 nA bei 100 uV, auch u–d). Trennt SM = +0,4 V die Rails? Noch zu prüfen.
 - RF-Auslese als neue Readout-Klasse.
