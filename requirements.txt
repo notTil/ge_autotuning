@@ -19,6 +19,7 @@ pyserial
 qcodes
 qcodes_contrib_drivers
 qcdrivers           # SQUAD lab drivers (QDac2, MFLI), https://gitlab.com/squad-lab/qcdrivers; pulls zhinst
+zhinst==26.4.1      # must equal the LabOne version on the measurement PC (else "Version mismatch")
 
 # Qimchi Live panel (the data files are written without it as well)
 qimchi-connect

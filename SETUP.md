@@ -44,6 +44,10 @@ QDAC-II and MFLI, pulls `zhinst`) and `qcodes_contrib_drivers` (QSwitch). Since 
 the MFLI class is `qcdrivers.zurich.MFLI` (before: `qcdrivers.squad.helpers.Lockin`);
 `hardware_dc.py` takes whichever exists.
 
+The Python package `zhinst` must have the same version as LabOne on the measurement PC
+(LabOne 26.4.1 -> `zhinst==26.4.1`, pinned in `requirements.txt`). After a LabOne update, change
+the pin to the new version and run `pip install -r requirements.txt` again.
+
 Not on PyPI:
 
 - `tuning_toolkit` (only for `ge_measurement.py`, not for `check_setup.py`):
