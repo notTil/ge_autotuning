@@ -6,10 +6,20 @@ paths of that PC). Data and results stay on the PC that measured them (`.gitigno
 
 ## 1. Code
 
+Both repositories side by side in one folder (e.g. `C:\Users\<user>\`):
+
 ```
-git clone <url of the autotuning_Ge repository>
-cd autotuning_Ge
+git clone https://github.com/notTil/ge_autotuning.git autotuning_Ge
+git clone https://git-ce.rwth-aachen.de/qutech/frameworks/tuning_toolkit
+cd tuning_toolkit
+git checkout 6867087
+cd ..\autotuning_Ge
+git config user.email "202861623+notTil@users.noreply.github.com"
 ```
+
+`6867087` is the tuning_toolkit version autotuning_Ge was tested with; move to a newer one only
+deliberately (run the simulation first). The `user.email` line is GitHub's private address
+(GitHub refuses pushes that contain the real one).
 
 After changes on one PC: `git commit` + `git push` there, `git pull` on the other.
 
@@ -37,8 +47,9 @@ Two packages are not on PyPI:
   qcodes_contrib_drivers and zhinst.
 - `tuning_toolkit` (only for `ge_measurement.py`, not for `check_setup.py`):
 
+  cloned in section 1, installed into the venv from the autotuning_Ge folder:
+
   ```
-  git clone https://git-ce.rwth-aachen.de/qutech/frameworks/tuning_toolkit ..\tuning_toolkit
   pip install -e ..\tuning_toolkit
   ```
 
