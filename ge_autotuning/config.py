@@ -49,15 +49,15 @@ SCREENING_VOLTAGES = {"SU": 0.4, "SM": 0.4, "SD": 0.4}
 # The sample that is measured now (key of SAMPLES).
 SAMPLE = "022_2_A2"
 
-# Instruments                                                                  TODO fridge values
-# These are the dipper values: check the COM ports, the MFLI serial and the breakouts.
+# Instruments of the fridge measurement PC                         TODO check the breakouts
+# COM ports and MFLI serial are the fridge values; the two breakouts are still the dipper values.
 HARDWARE_FRIDGE = {
-    "qdac_address": "ASRL12::INSTR",     # QDAC-II
+    "qdac_address": "ASRL6::INSTR",      # QDAC-II on COM6
     "qdac_visalib": None,                # None: NI-VISA (as on the dipper); "@py" if NI-VISA is not installed
-    "qswitch_address": "ASRL13::INSTR",  # QSwitch
+    "qswitch_address": "ASRL5::INSTR",   # QSwitch on COM5
     "qswitch_visalib": "@py",            # pyvisa backend of the QSwitch
     "mfli_host": "localhost",            # LabOne data server
-    "mfli_serial": "DEV7770",
+    "mfli_serial": "DEV7131",
     "mfli_input_breakout": 1,            # QSwitch breakout (BNC 1..8) with the MFLI current input
     "mfli_output_breakout": 2,           # QSwitch breakout with the MFLI signal output
 }
