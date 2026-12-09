@@ -47,7 +47,7 @@ SCREENING_VOLTAGES = {"SU": 0.4, "SM": 0.4, "SD": 0.4}
 # connected to the two ohmics of one rail at a time.
 
 # The sample that is measured now (key of SAMPLES).
-SAMPLE = "022_2_A2"
+SAMPLE = "11030_A3"
 
 # Instruments of the fridge measurement PC (checked: COM ports, MFLI serial, breakouts)
 HARDWARE_FRIDGE = {
@@ -59,6 +59,16 @@ HARDWARE_FRIDGE = {
     "mfli_serial": "DEV7131",
     "mfli_input_breakout": 1,            # QSwitch breakout (BNC 1..8) -> MFLI Signal Input I (current)
     "mfli_output_breakout": 2,           # QSwitch breakout -> MFLI Signal Output +V
+}
+
+# Bond map of IHPCVD11030 A3 (in the fridge): name -> carrier pin. All 24 pins bonded;
+# both pads of the middle screening gate (MS1, MS2) are bonded.
+PINS_11030_A3 = {
+    "DS2": 1, "DT2": 2, "DO2": 3, "MS2": 4, "UO2": 5,
+    "UT2": 6, "US2": 7, "UB2": 8, "UP2": 9, "UJ": 10,
+    "UP1": 11, "UB1": 12, "US1": 13, "UT1": 14, "UO1": 15,
+    "MS1": 16, "DO1": 17, "DT1": 18, "DS1": 19, "DB1": 20,
+    "DP2": 21, "DJ": 22, "DP1": 23, "DB2": 24,
 }
 
 # Bond map DQD_A1 (IHPCVD17022, A-type layout): name -> carrier pin. Pin 21 is not bonded.
@@ -78,6 +88,20 @@ PINS_DQD_A1 = {
 #   max_voltage  |V| hard limit of the gate lines, checked at every set, independent of the
 #                bounds in section 4: screening gates / all other gates
 SAMPLES = {
+    "11030_A3": {
+        "description": "IHPCVD11030 A3, always on (?)",
+        "hardware": HARDWARE_FRIDGE,
+        "pins": PINS_11030_A3,
+        "gate_pins": {
+            "UT": ["UT1", "UT2"], "DT": ["DT1", "DT2"],   # two top gates per rail, used as one
+            "SU": ["US1", "US2"], "SD": ["DS1", "DS2"],   # two pads of one electrode
+            "SM": ["MS1", "MS2"],                          # two pads of one electrode
+        },
+        "ohmics": {"u": ("UO1", "UO2"), "d": ("DO1", "DO2")},
+        "max_voltage": {"screening": 0.5, "rail": 3.0},
+        "wafer_id": "IHPCVD11030",     # metadata of the data files (Qimchi)
+        "device_type": "DQD",
+    },
     "022_2_A2": {
         "description": "DQD_A1 (IHPCVD17022), always on",
         "hardware": HARDWARE_FRIDGE,
