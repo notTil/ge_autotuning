@@ -49,8 +49,7 @@ SCREENING_VOLTAGES = {"SU": 0.4, "SM": 0.4, "SD": 0.4}
 # The sample that is measured now (key of SAMPLES).
 SAMPLE = "022_2_A2"
 
-# Instruments of the fridge measurement PC                         TODO check the breakouts
-# COM ports and MFLI serial are the fridge values; the two breakouts are still the dipper values.
+# Instruments of the fridge measurement PC (checked: COM ports, MFLI serial, breakouts)
 HARDWARE_FRIDGE = {
     "qdac_address": "ASRL6::INSTR",      # QDAC-II on COM6
     "qdac_visalib": None,                # None: NI-VISA (as on the dipper); "@py" if NI-VISA is not installed
@@ -58,8 +57,8 @@ HARDWARE_FRIDGE = {
     "qswitch_visalib": "@py",            # pyvisa backend of the QSwitch
     "mfli_host": "localhost",            # LabOne data server
     "mfli_serial": "DEV7131",
-    "mfli_input_breakout": 1,            # QSwitch breakout (BNC 1..8) with the MFLI current input
-    "mfli_output_breakout": 2,           # QSwitch breakout with the MFLI signal output
+    "mfli_input_breakout": 1,            # QSwitch breakout (BNC 1..8) -> MFLI Signal Input I (current)
+    "mfli_output_breakout": 2,           # QSwitch breakout -> MFLI Signal Output +V
 }
 
 # Bond map DQD_A1 (IHPCVD17022, A-type layout): name -> carrier pin. Pin 21 is not bonded.
