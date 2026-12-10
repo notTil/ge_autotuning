@@ -64,7 +64,7 @@ class Session:
             groups = {"screening": cfg.SCREENING_GATES, **{f"{r}-rail": cfg.RAIL_GATES[r] for r in cfg.RAILS}}
             self.control = ControlWindow(groups, read=self.voltage,
                                          bounds={n: g.bounds for n, g in self.physical.items()}, scale={},
-                                         on_zero=self._zero_from_button)
+                                         on_zero=self._zero_from_button, stop_to_zero=cfg.STOP_TO_ZERO)
             self.guard.ui = self.control
         self.live = LiveWindow() if live_plot else None
         self._trace: Optional[tuple] = None   # (TraceRecording, x getter, show) while a live trace runs, see live_trace()
@@ -190,20 +190,26 @@ class Session:
             if self.control is not None and self.control.take_zero_request():
                 self.control.run_zero()   # "All gates to 0 V" was pressed during this step
 
-    def _zero_from_button(self):
-        """Button "All gates to 0 V" in the control window: one confirmation, then every gate
-        is ramped to 0 V (also in log mode the question is asked)."""
-        print("\n[control window] All gates to 0 V")
+    def _zero_from_button(self, confirmed: bool = False):
+        """Control window: every gate is ramped to 0 V.
+        Button "All gates to 0 V": after one confirmation (also asked in log mode).
+        STOP (confirmed=True, config.STOP_TO_ZERO): without a further question."""
+        source = "STOP" if confirmed else "All gates to 0 V"
+        print(f"\n[control window] {source}: all gates to 0 V")
         lines = [f"{g:5s} {v:+.4f} -> +0.0000 V" for g, v in self.voltages().items() if abs(v) > GateGuard.TOL]
         if not lines:
             print("All gates are at 0 V already.")
             return
-        if self.guard.mode == "log" and self.control.ask("All gates to 0 V", lines) != "y":
+        if not confirmed and self.guard.mode == "log" and self.control.ask("All gates to 0 V", lines) != "y":
             print("Ramp down cancelled.")
             return
         try:
-            with self.step("ramp down (control window button)"):
-                self.ramp_all_to_zero()
+            with self.step(f"ramp down ({source} in the control window)"):
+                if confirmed:
+                    with self.guard.preapproved("STOP pressed"):
+                        self.ramp_all_to_zero()
+                else:
+                    self.ramp_all_to_zero()
         except GateChangeRejected:
             print("Ramp down cancelled.")
             return

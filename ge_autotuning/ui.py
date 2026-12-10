@@ -20,7 +20,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import matplotlib.pyplot as plt
 import numpy as np
-from PySide6.QtCore import QEventLoop, QPointF, QRectF, Qt
+from PySide6.QtCore import QEventLoop, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QFont, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (QApplication, QGridLayout, QHBoxLayout, QLabel, QListWidget,
                                QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
@@ -153,17 +153,30 @@ class ControlWindow:
     asked here with buttons instead of in the terminal (the terminal still logs it).
     Keys: Y = yes, A = all in this step, N / Esc = no.
     STOP: the next gate change raises GateChangeRejected (the running operation stops).
+    With stop_to_zero, every gate is then ramped to 0 V (on_zero(True), no further question);
+    until that ramp down no other gate may change.
     Closing the window while a question is open answers "no".
     """
     UPDATE_INTERVAL = 0.05  # s, minimum time between two redraws during ramps / scans
 
     def __init__(self, groups: Dict[str, List[str]], read: Callable[[str], float],
                  bounds: Dict[str, Tuple[float, float]], scale: Dict[str, Tuple[float, str]],
-                 title: str = "Ge tuning: control", on_zero: Optional[Callable[[], None]] = None):
+                 title: str = "Ge tuning: control", on_zero: Optional[Callable[[bool], None]] = None,
+                 stop_to_zero: bool = False):
         self.app = qt_app()
         self.read = read
-        self.on_zero = on_zero             # button "All gates to 0 V" (the session asks before ramping)
-        self._zero_requested, self._in_zero = False, False
+        self.on_zero = on_zero             # on_zero(confirmed): ramp every gate to 0 V
+        self.stop_to_zero = stop_to_zero and on_zero is not None
+        self._zero_requested, self._zero_confirmed, self._in_zero = False, False, False
+        self._halted = False               # see halted; released when the next notebook cell starts
+        self._ipython = None
+        try:
+            from IPython import get_ipython
+            self._ipython = get_ipython()
+            if self._ipython is not None:
+                self._ipython.events.register("pre_run_cell", self.release_stop)
+        except Exception:
+            self._ipython = None
         self._step_active, self._op_active = False, False
         self.scale = scale                 # name -> (factor, unit) for display, e.g. bias in mV
         self._answer, self._loop, self._stop, self._last_draw = None, None, False, 0.0
@@ -253,12 +266,13 @@ class ControlWindow:
         self.btn_yes = QPushButton("Yes  [Y]")
         self.btn_all = QPushButton("Yes to all in this step  [A]")
         self.btn_no = QPushButton("No  [N]")
-        self.btn_stop = QPushButton("STOP")
+        self.btn_stop = QPushButton("STOP  (-> all gates 0 V)" if self.stop_to_zero else "STOP")
         self.btn_yes.setStyleSheet("background:#bfe6bf; padding:8px")
         self.btn_all.setStyleSheet("background:#d6ecd6; padding:8px")
         self.btn_no.setStyleSheet("background:#f2c4c4; padding:8px")
         self.btn_stop.setStyleSheet("background:#c62828; color:white; font-weight:bold; padding:8px")
-        self.btn_stop.setToolTip("Stop the running operation at the next gate change")
+        self.btn_stop.setToolTip("Stop the running operation at the next gate change"
+                                 + (", then ramp every gate to 0 V (no further question)" if self.stop_to_zero else ""))
         for b, a in [(self.btn_yes, "y"), (self.btn_all, "a"), (self.btn_no, "n")]:
             b.clicked.connect(lambda _=False, _a=a: self._reply(_a))
             buttons.addWidget(b)
@@ -339,7 +353,7 @@ class ControlWindow:
         self.step_label.setText(f"Step: {title}" if title else "Step: - (no step running)")
         self.log(f"=== {title} ===" if title else "--- step finished ---")
         if title is None:
-            self.end_operation()
+            self._show_idle()   # a pending ramp down is started by Session.step at the step end
         self._process(force=True)
 
     def show_operation(self, title: str, ranges: Dict[str, Tuple[float, float]], waiting: bool):
@@ -366,10 +380,15 @@ class ControlWindow:
         self._process(force=True)
 
     def end_operation(self):
+        self._show_idle()
+        if self._zero_requested and not self._step_active and not self._in_zero:
+            self._schedule_zero()   # operation outside a step: ramp down once it has ended
+        self._process(force=True)
+
+    def _show_idle(self):
         self._op_active = False
         self._set_status("idle", "color:gray")
         self._clear_plans()
-        self._process(force=True)
 
     def value_changed(self, name: str):
         """A gate was set: move its marker (throttled redraw, keeps STOP clickable)."""
@@ -483,8 +502,22 @@ class ControlWindow:
         return request
 
     def take_stop(self) -> bool:
+        """True if STOP was pressed, and always while halted (see halted)."""
         stop, self._stop = self._stop, False
-        return stop
+        return stop or self.halted
+
+    @property
+    def halted(self) -> bool:
+        """After STOP / "All gates to 0 V" while something ran: no gate may change (except by the
+        ramp down to 0 V) until the next notebook cell starts. So a step that follows in the
+        same cell, or code that caught the first GateChangeRejected, cannot move gates again."""
+        return self._halted and not self._in_zero
+
+    def release_stop(self, *args):
+        """Release the STOP lock (called automatically when the next notebook cell starts)."""
+        if self._halted:
+            self.log("new cell: STOP lock released")
+        self._halted = False
 
     def log(self, text: str):
         self.log_list.addItem(f"{datetime.now():%H:%M:%S}  {text}")
@@ -493,6 +526,12 @@ class ControlWindow:
         self.log_list.scrollToBottom()
 
     def close(self):
+        if self._ipython is not None:
+            try:
+                self._ipython.events.unregister("pre_run_cell", self.release_stop)
+            except ValueError:
+                pass
+            self._ipython = None
         self.w.close()
 
     # ---- buttons ---------------------------------------------------------------------------
@@ -507,37 +546,67 @@ class ControlWindow:
             self._loop.quit()
 
     def _press_stop(self):
-        if self._loop is not None:   # a question is open: STOP = no
-            self._reply("n")
+        if not self.stop_to_zero:
+            if self._loop is not None:   # a question is open: STOP = no
+                self._reply("n")
+                return
+            self._stop = True
+            self._set_status("STOP requested: stops at the next gate change", "color:#c62828; font-weight:bold")
+            self.log("STOP pressed")
             return
-        self._stop = True
-        self._set_status("STOP requested: stops at the next gate change", "color:#c62828; font-weight:bold")
-        self.log("STOP pressed")
+        if self._in_zero:                # the ramp down to 0 V is what STOP asks for
+            if self._loop is not None:
+                self._reply("y")
+            else:
+                self.log("STOP pressed: ramp down to 0 V is running, it goes on")
+            return
+        self._request_zero(confirmed=True, source="STOP")
 
     def _press_zero(self):
         """Idle: ramp down now (asked). A question open: answer it with no, then ramp down.
         Running: STOP, then ramp down when the step has ended (asked)."""
-        if self.on_zero is None:
+        if self.on_zero is None or self._in_zero:
             return
-        if self._loop is not None and not self._in_zero:
-            self._zero_requested = True
-            self.log("All gates to 0 V pressed: open question answered with no")
-            self._reply("n")
-            return
-        if self._in_zero:
-            return
-        if self._op_active or self._step_active:
-            self._zero_requested, self._stop = True, True
-            self._set_status("STOP requested; afterwards all gates to 0 V (asked)", "color:#c62828; font-weight:bold")
-            self.log("All gates to 0 V pressed: STOP, ramp down after the step")
-            return
-        self.log("All gates to 0 V pressed")
-        self.run_zero()
+        self._request_zero(confirmed=False, source="All gates to 0 V")
 
-    def run_zero(self):
+    def _request_zero(self, confirmed: bool, source: str):
+        """Stop what runs, then ramp every gate to 0 V: at once if idle, otherwise when the
+        running step has ended (outside a step: when the operation has ended)."""
+        busy = self._loop is not None or self._op_active or self._step_active
+        if not busy:
+            self.log(f"{source} pressed: all gates to 0 V")
+            self.run_zero(confirmed)
+            return
+        self._zero_requested, self._stop, self._halted = True, True, True
+        self._zero_confirmed = self._zero_confirmed or confirmed
+        then = "all gates to 0 V" + ("" if self._zero_confirmed else " (asked)")
+        self._set_status(f"{source}: stops at the next gate change, then {then}", "color:#c62828; font-weight:bold")
+        if self._loop is not None:       # a question is open: answer it with no
+            self.log(f"{source} pressed: open question answered with no, then {then}")
+            self._reply("n")
+            if not self._step_active:    # (a step runs the ramp down at its end)
+                self._schedule_zero()
+        else:
+            self.log(f"{source} pressed: stop, then {then}")
+
+    def _schedule_zero(self):
+        QTimer.singleShot(0, self._run_requested_zero)
+
+    def _run_requested_zero(self):
+        if self._loop is not None:       # a question is still open: try again later
+            QTimer.singleShot(100, self._run_requested_zero)
+            return
+        if self.take_zero_request():
+            self.run_zero()
+
+    def run_zero(self, confirmed: Optional[bool] = None):
+        """Ramp every gate to 0 V via on_zero. confirmed=None: as requested (STOP = confirmed)."""
+        if confirmed is None:
+            confirmed = self._zero_confirmed
+        self._zero_confirmed, self._zero_requested, self._stop = False, False, False
         self._in_zero = True
         try:
-            self.on_zero()
+            self.on_zero(confirmed)
         except Exception as e:   # never let an exception escape into the Qt event loop
             print(f"Ramp down from the control window failed: {e!r}")
             self.log(f"ramp down failed: {e}")

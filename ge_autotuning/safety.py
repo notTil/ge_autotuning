@@ -53,6 +53,7 @@ class GateGuard:
         self.after_operation: Optional[Callable[[], object]] = None  # e.g. gate leakage check
         self._windows: List[Ranges] = []
         self._yes_all = False
+        self._preapproved: Optional[str] = None
         self._out = sys.stdout  # questions always go here, even while toolkit output is hidden
 
     # ---- grouping ---------------------------------------------------------------
@@ -73,6 +74,7 @@ class GateGuard:
     @contextlib.contextmanager
     def plan(self, title: str, ranges: Ranges):
         """ranges: gate -> (start, end) in physical V. The present value is always allowed."""
+        self._refuse_if_halted(title)
         lines, window = [], {}
         for g, (a, b) in ranges.items():
             now = self.read(g)
@@ -92,9 +94,26 @@ class GateGuard:
             if self.ui is not None:
                 self.ui.end_operation()
 
+    @contextlib.contextmanager
+    def preapproved(self, reason: str):
+        """The user already confirmed this block by a button (e.g. STOP -> all gates to 0 V):
+        its plans are applied without a question (still printed and logged)."""
+        old, self._preapproved = self._preapproved, reason
+        try:
+            yield
+        finally:
+            self._preapproved = old
+
     def confirm(self, title: str, lines: List[str]):
         """Ask once for an action that is not a gate move (e.g. switching relays)."""
+        self._refuse_if_halted(title)
         self._confirm(title, lines)
+
+    def _refuse_if_halted(self, title: str):
+        """After STOP nothing new starts (no question either) until the next notebook cell."""
+        if self.ui is not None and getattr(self.ui, "halted", False):
+            raise GateChangeRejected(f"STOP was pressed: {title!r} not started "
+                                     f"(gate changes are blocked until the next cell)")
 
     @contextlib.contextmanager
     def allow(self, window: Ranges):
@@ -123,7 +142,8 @@ class GateGuard:
 
     # ---- the question ------------------------------------------------------------------
     def _confirm(self, title: str, lines: List[str], ranges: Optional[Ranges] = None):
-        auto = "log mode" if self.mode == "log" else ("all in this step" if self._yes_all else None)
+        auto = ("log mode" if self.mode == "log" else self._preapproved
+                or ("all in this step" if self._yes_all else None))
         with contextlib.redirect_stdout(self._out):
             print(f"\n[gate change] {title}")
             for line in lines:

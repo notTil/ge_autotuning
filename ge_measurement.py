@@ -28,7 +28,9 @@
 # every gate as a slider over its full range: blue dot = present voltage, orange ring =
 # requested, band = planned sweep range (yellow: waiting for your answer, blue: running).
 # Answers: Yes / All (until the end of the current step) / No (= abort, nothing changes).
-# STOP aborts the running operation at the next gate change (also within a ramp).
+# STOP aborts the running operation at the next gate change (also within a ramp), then ramps
+# EVERY gate to 0 V without a further question (config.STOP_TO_ZERO; STOP during that ramp
+# down is ignored). Until the next cell starts no other gate change is possible.
 # "All gates to 0 V" (control window): asks, then ramps every gate to 0 V; while something runs:
 # STOP first, then the ramp down (asked) when the step has ended.
 # Switching the current readout to the other rail (QSwitch relays of the ohmics) is asked as well.

@@ -47,7 +47,7 @@ SCREENING_VOLTAGES = {"SU": 0.4, "SM": 0.4, "SD": 0.4}
 # connected to the two ohmics of one rail at a time.
 
 # The sample that is measured now (key of SAMPLES).
-SAMPLE = "11030_A3"
+SAMPLE = "022_2_A2"   # "11030_A3" before (2026-12-09/10)
 
 # Instruments of the fridge measurement PC (checked: COM ports, MFLI serial, breakouts)
 HARDWARE_FRIDGE = {
@@ -115,6 +115,7 @@ SAMPLES = {
         "ohmics": {"u": ("UO1", "UO2"), "d": ("DO1", "DO2")},
         "max_voltage": {"screening": 1.0, "rail": 3.0},
         "wafer_id": "IHPCVD17022-2",   # metadata of the data files (Qimchi)                   TODO check
+        "data_folder": None,           # TODO <wafer series>\<design>\<sample>; None: DATA_DIR\022_2_A2
         "device_type": "DQD",
     },
     "sample_2": {                                                                  # TODO
@@ -169,6 +170,10 @@ GATE_BOUNDS: Dict[str, Tuple[float, float]] = {
 RAMP_STEP = 0.01          # V, larger changes are ramped in steps of this size              TODO
 RAMP_DELAY = 0.02         # s, wait between two ramp steps (0 in the simulation)            TODO
 CURRENT_ABORT = 50e-9     # A, stop everything if the rail current |I| exceeds this         TODO
+# STOP button in the control window: True = stop the running operation, then ramp EVERY gate
+# to 0 V (ramped as always, no extra question: pressing STOP is the confirmation; STOP during
+# that ramp down is ignored). False = only stop, the gates stay where they are.
+STOP_TO_ZERO = True
 # Gate currents (QDAC): compared with their offsets at 0 V (measured in step A, the QDAC has
 # offsets of up to a few nA). After a voltage step the lines carry a charging current that
 # decays (fridge, 2026-12-09: several nA during the leakage sweeps): a current above the limit is
