@@ -71,7 +71,7 @@ Not on PyPI:
 
 Install Qimchi (https://qimchi.squad-lab.org/#download, Windows installer; SmartScreen:
 "More info" -> "Run anyway"). Every scan and live trace is saved as a Zarr dataset in
-`config.DATA_DIR/<data_folder of the sample>/<date>/`, e.g. `IHPCVD17\DQD_v6DQD_v6_2_A222_2_A2` (simulation: `data_sim/`); open `config.DATA_DIR` in
+`config.DATA_DIR/<data_folder of the sample>/<date>/`, e.g. `IHPCVD17\DQD_v6\022_2_A2` (simulation: `data_sim/`); open `config.DATA_DIR` in
 Qimchi's Explorer. With `qimchi-connect` installed, running measurements appear in Qimchi's
 Live panel (Qimchi on the same PC, same Windows user).
 
