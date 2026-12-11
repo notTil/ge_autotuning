@@ -46,7 +46,7 @@ the MFLI class is `qcdrivers.zurich.MFLI` (before: `qcdrivers.squad.helpers.Lock
 `hardware_dc.py` takes whichever exists.
 
 The Python package `zhinst` must have the same version as LabOne on the measurement PC
-(LabOne 26.4.1 -> `zhinst==26.4.1`, pinned in `requirements.txt`). On a PC with another LabOne
+(LabOne 26.10.0 -> `zhinst==26.10.0`, pinned in `requirements.txt`; the first measurement PC has 26.4.1). On a PC with another LabOne
 version (LabOne window: Help / About), change the pin to that version and run
 `pip install -r requirements.txt` again; otherwise the MFLI connection fails with "Version mismatch".
 
