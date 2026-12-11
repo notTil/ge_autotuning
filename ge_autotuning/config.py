@@ -115,7 +115,7 @@ SAMPLES = {
         "ohmics": {"u": ("UO1", "UO2"), "d": ("DO1", "DO2")},
         "max_voltage": {"screening": 1.0, "rail": 3.0},
         "wafer_id": "IHPCVD17022-2",   # metadata of the data files (Qimchi)                   TODO check
-        "data_folder": None,           # TODO <wafer series>\<design>\<sample>; None: DATA_DIR\022_2_A2
+        "data_folder": r"IHPCVD17\DQD_v6\022_2_A2",  # in DATA_DIR: <wafer series>\<design>\<sample>
         "device_type": "DQD",
     },
     "sample_2": {                                                                  # TODO
