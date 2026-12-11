@@ -95,6 +95,11 @@ class Wiring:
         self.unused = sorted(set(pins) - set(used))          # bonded, but grounded (no role here)
         self.gate_lines = sorted(pins[n] for ns in self.members.values() for n in ns)
 
+        # gates locked at 0 V (e.g. shorted lines): every other value is refused by DCGates.set
+        self.fixed_zero = list(spec.get("fixed_zero", []))
+        if set(self.fixed_zero) - set(cfg.GATE_NAMES):
+            raise ValueError(f"{where}['fixed_zero']: unknown gates {sorted(set(self.fixed_zero) - set(cfg.GATE_NAMES))}")
+
         # hard voltage limit of every logical gate
         limits = spec["max_voltage"]
         self.max_voltage = {g: float(limits["screening" if g in cfg.SCREENING_GATES else "rail"])
@@ -469,6 +474,9 @@ class DCGates(GateSource):
     def set(self, gate: str, value: float):
         if not self.setup.ready:
             raise RuntimeError("DC setup not initialised (or stopped after an error): run cell 1 again.")
+        if gate in self.setup.wiring.fixed_zero and abs(value) > 1e-9:
+            raise ValueError(f"{gate}: {value!r} V refused, this gate is locked at 0 V for this sample "
+                             f"(config.SAMPLES[...]['fixed_zero']: shorted lines).")
         limit = self.setup.wiring.max_voltage[gate]
         if not math.isfinite(value) or abs(value) > limit:
             raise ValueError(f"{gate}: {value!r} V refused, |V| must stay within {limit:g} V "

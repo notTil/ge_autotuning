@@ -107,7 +107,7 @@ SAMPLES = {
         "device_type": "DQD",
     },
     "022_2_A2": {
-        "description": "IHPCVD17022 2_A2, always on",
+        "description": "IHPCVD17022 2_A2, always on; UJ, UB2, DS2 shorted (~100 uA at 0 V), UO1, DO1 open",
         "hardware": HARDWARE_FRIDGE,
         "pins": PINS_17022_2_A2,
         "gate_pins": {
@@ -119,6 +119,9 @@ SAMPLES = {
         "max_voltage": {"screening": 1.0, "rail": 3.0},
         "wafer_id": "IHPCVD17022-2",   # metadata of the data files (Qimchi)                   TODO check
         "data_folder": r"IHPCVD17\DQD_v6\022_2_A2",  # in DATA_DIR: <wafer series>\<design>\<sample>
+        # locked at 0 V (DCGates.set refuses anything else): setup check 2026-12-11, high range
+        # at 0 V: UJ +104 uA, UB2 -88 uA, DS2 +134 uA (DS2 is one pad of SD). See diag_022_2_A2.py.
+        "fixed_zero": ["UJ", "UB2", "SD"],
         "device_type": "DQD",
     },
     "sample_2": {                                                                  # TODO
