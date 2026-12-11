@@ -139,7 +139,7 @@ SAMPLES = {
 # (simulation: <project>/data_sim/). Open DATA_DIR in Qimchi. QIMCHI_LIVE: running measurements
 # in Qimchi's Live panel; needs the package qimchi-connect (Python >= 3.13), otherwise only files.
 SAVE_DATA = True
-DATA_DIR = r"E:\SQUAD\data"    # on the measurement PC                                     TODO
+DATA_DIR = r"C:\Data"           # measurement PC 2 (PC 1: E:\SQUAD\data)
 CRYOSTAT = "eve"
 QIMCHI_LIVE = True
 
