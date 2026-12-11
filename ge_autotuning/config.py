@@ -71,11 +71,14 @@ PINS_11030_A3 = {
     "DP2": 21, "DJ": 22, "DP1": 23, "DB2": 24,
 }
 
-# Bond map DQD_A1 (IHPCVD17022, A-type layout): name -> carrier pin. Pin 21 is not bonded.
-PINS_DQD_A1 = {
-    "DB2": 1, "DO2": 2, "MS2": 3, "DT2": 4, "UT2": 5, "UO2": 6, "US2": 7, "UB2": 8,
-    "UP2": 9, "UJ": 10, "UB1": 11, "UP1": 12, "US1": 13, "UT1": 14, "DT1": 15, "DO1": 16,
-    "UO1": 17, "DB1": 18, "DP1": 19, "DS1": 20, "DS2": 22, "DJ": 23, "DP2": 24,
+# Bond map of IHPCVD17022 2_A2 (in the fridge, from the user 2026-12-11): name -> carrier pin.
+# All 24 pins bonded; both pads of the middle screening gate (MS1, MS2) are bonded.
+PINS_17022_2_A2 = {
+    "DB2": 1, "DO2": 2, "MS2": 3, "DT2": 4,
+    "UT2": 5, "UO2": 6,
+    "UJ": 7, "US2": 8, "UB2": 9, "UP2": 10,
+    "US1": 11, "UP1": 12, "UB1": 13, "UT1": 14, "MS1": 15, "DT1": 16,
+    "UO1": 17, "DP1": 18, "DJ": 19, "DO1": 20, "DS2": 21, "DB1": 22, "DS1": 23, "DP2": 24,
 }
 
 # Per sample:
@@ -104,13 +107,13 @@ SAMPLES = {
         "device_type": "DQD",
     },
     "022_2_A2": {
-        "description": "DQD_A1 (IHPCVD17022), always on",
+        "description": "IHPCVD17022 2_A2, always on",
         "hardware": HARDWARE_FRIDGE,
-        "pins": PINS_DQD_A1,
+        "pins": PINS_17022_2_A2,
         "gate_pins": {
             "UT": ["UT1", "UT2"], "DT": ["DT1", "DT2"],   # two top gates per rail, used as one
             "SU": ["US1", "US2"], "SD": ["DS1", "DS2"],   # two pads of one electrode
-            "SM": ["MS2"],                                 # SM1 is shorted to SM2 on the chip, not bonded
+            "SM": ["MS1", "MS2"],                          # two pads of one electrode
         },
         "ohmics": {"u": ("UO1", "UO2"), "d": ("DO1", "DO2")},
         "max_voltage": {"screening": 1.0, "rail": 3.0},
