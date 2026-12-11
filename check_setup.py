@@ -7,6 +7,7 @@
 #   1. open the instruments (nothing is switched): QDAC voltages, present relay state
 #   2. initialise (asked): gate lines to the QDAC, ohmics grounded, MFLI set up, output off
 #   3. QDAC current of every gate line at 0 V (read only)
+#  3b. noise of the gate currents: all lines recorded at once, spectra, correlations (read only)
 #   4. ohmic check (asked once): the MFLI between every pair of ohmics, output on
 #   5. MFLI output off, ohmics grounded (asked), close the connections
 # The readings of 3. and 4. are saved for Qimchi in config.DATA_DIR/<data_folder of the sample>/<date>/.
@@ -80,6 +81,15 @@ path = writer.save_dataset("Setup check - QDAC currents at 0 V", xr.Dataset(
     coords={"line": ("line", names, {"label": "Bond-map name", "unit": ""}),
             "pin": ("line", [w.pins[n] for n in names], {"label": "Pin = QSwitch line = QDAC channel", "unit": ""})}))
 print(f"Saved: {path}")
+
+# %% 3b. Noise of the gate currents: all gate lines recorded at the same time (read only)
+# Every gate line is recorded simultaneously (one QDAC trigger, config.GATE_NOISE_SAMPLES x
+# config.GATE_NOISE_APERTURE), then: noise spectrum of every line, 50 Hz, and pairs of lines whose
+# fluctuations are correlated (opposite sign: current flows from one line into the other).
+# Nothing is switched, all gates stay at 0 V. Repeat this cell as often as you like.
+from ge_autotuning import noise
+setup.check_relays()
+noise_data = noise.measure_gate_noise(setup, writer)
 
 # %% 4. Ohmic check: the MFLI between every pair of ohmics
 pairs = list(itertools.combinations(w.ohmic_names, 2))     # (input, output); the rail pairs as in config

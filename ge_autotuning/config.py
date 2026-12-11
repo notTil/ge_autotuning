@@ -154,6 +154,12 @@ MFLI_FILTER_ORDER = 3
 MFLI_SINC = True
 MFLI_CURRENT_RANGE = 100e-9   # A, range of the current input
 QDAC_CURRENT_RANGE = "low"    # current measurement range of every QDAC channel
+# Noise of the gate currents (noise.py, check_setup.py cell 3b): every gate line recorded at
+# once (one QDAC trigger), GATE_NOISE_SAMPLES consecutive readings of GATE_NOISE_APERTURE each.
+GATE_NOISE_SAMPLES = 4000          # 4000 x 1 ms = 4 s: spectrum ~2 Hz ... 500 Hz
+GATE_NOISE_APERTURE = 1e-3         # s, integration time per reading (= sample interval)
+GATE_NOISE_BAND = (5.0, 45.0)      # Hz, "white" noise level = median spectrum in this band (below 50 Hz)
+GATE_NOISE_CORRELATION = 0.7       # |r| above this: two lines are listed as correlated
 
 MFLI_QUANTITY = "x"           # "x" (in phase, = R cos P) or "r"
 BIAS_AT_SAMPLE = MFLI_AMPLITUDE  # V, only for the log
