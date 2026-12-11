@@ -97,11 +97,10 @@ sensor.compensate_sensor(session)
 checks = sensor.check_virtual_gates(session)
 plots.virtual_gate_check(session, checks)
 
-# %% Z. All gates to 0 V (one confirmation; always-on: rails fully conducting)
-with session.step("Z. ramp down"):
-    session.ramp_all_to_zero()
-session.print_voltages()
-# DC setup, at the very end: MFLI output off, every line grounded, instruments closed.
-# session.instruments.backend.shutdown()
+# %% Z. End: all gates to 0 V, then every line grounded (two confirmations)
+# DC setup: after the ramp down the MFLI output is switched off, all 24 QSwitch lines are
+# grounded (read back) and the instruments are closed: the sample can be unplugged.
+# To measure again afterwards, run cell 1.
+session.ground_all()
 
 # %%

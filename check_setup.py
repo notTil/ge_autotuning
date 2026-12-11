@@ -144,12 +144,10 @@ path = writer.save_dataset("Setup check - ohmics at 0 V", xr.Dataset(
             "reading": ("reading", np.arange(z.shape[1]), {"label": "Reading", "unit": ""})}))
 print(f"Saved: {path}")
 
-# %% 5. MFLI output off, ohmics grounded, close the connections
-# Closing lets ge_measurement.py (another kernel) open the instruments; in this kernel it
-# would reuse them anyway.
-ask("MFLI output off, every ohmic grounded", ["gates stay on the QDAC at 0 V"])
-setup.connect_mfli(None)
-setup.close()
-print("Done: MFLI output off, ohmics grounded, connections closed.")
+# %% 5. MFLI output off, every line grounded, close the connections
+# All gates are at 0 V during this check. Afterwards the sample can be unplugged;
+# ge_measurement.py cell 1 connects the gate lines to the QDAC again (after a question).
+ask("MFLI output off, every line grounded", setup.shutdown_plan())
+setup.shutdown()
 
 # %%

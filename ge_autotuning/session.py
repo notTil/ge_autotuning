@@ -47,6 +47,7 @@ class Session:
                  control_window: bool = True, live_plot: bool = True):
         self.instruments = instruments
         self._io = instruments.gates
+        self.grounded = False   # True after ground_all(): instruments closed, nothing can be set
 
         # present gate voltages, as read from the instrument
         self._last_set: Dict[str, float] = {n: self._io.get(n) for n in cfg.GATE_NAMES}
@@ -116,6 +117,9 @@ class Session:
 
         def setter(v):
             v = float(v)
+            if self.grounded:
+                raise RuntimeError("Every line is grounded and the instruments are closed (cell Z). "
+                                   "To measure again, run cell 1.")
             if not lo - 1e-9 <= v <= hi + 1e-9:  # last line of defence (the toolkit clips as well)
                 raise ValueError(f"{name} = {v:+.3f} V refused: outside its bounds ({lo:+.2f}, {hi:+.2f}) V")
             old = self._last_set[name]
@@ -177,6 +181,23 @@ class Session:
     def ramp_all_to_zero(self):
         """All gates to 0 V (one confirmation). Always-on samples: 0 V = fully conducting rails."""
         self.set_voltages({n: 0.0 for n in cfg.GATE_NAMES}, "ALL gates to 0 V")
+
+    def ground_all(self):
+        """End of a measurement (cell Z): every gate ramped to 0 V, then (DC setup) MFLI output
+        off, every line grounded on the QSwitch, instruments closed: the sample can be unplugged.
+        Two questions: the ramp down, then the grounding. To measure again, run cell 1."""
+        with self.step("Z. ramp down and ground every line"):
+            self.ramp_all_to_zero()
+            self.print_voltages()
+            backend = self.instruments.backend
+            if backend is None or not hasattr(backend, "shutdown"):
+                print("Simulated instruments: nothing to ground.")
+                return
+            self.guard.confirm("Ground every line (end of the measurement)", backend.shutdown_plan())
+            backend.shutdown()
+            self.grounded = True
+        if self.control is not None:
+            self.control.log(f"ALL {len(cfg.GATE_NAMES)} gates at 0 V, every line grounded: the sample can be unplugged")
 
     @contextlib.contextmanager
     def step(self, title: str):

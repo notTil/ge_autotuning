@@ -195,10 +195,12 @@ class DCSetup:
             self._fail(f"QSwitch state mismatch: closed but not expected {sorted(actual - expected)}, "
                        f"expected but open {sorted(expected - actual)}.")
 
-    def _switch_to(self, target: Set[Tuple[int, int]]):
-        """Break before make: open what changes, then close the new relays, then read back."""
+    def _switch_to(self, target: Set[Tuple[int, int]], make_before_break: bool = False):
+        """Break before make: open what changes, then close the new relays, then read back.
+        make_before_break (grounding): close the new relays first, then open the old ones, so
+        no line is floating in between (the QDAC channels are at 0 V then)."""
         actual = self.closed_relays()
-        self.qswitch.closed_relays(sorted(actual & target))
+        self.qswitch.closed_relays(sorted(actual | target if make_before_break else actual & target))
         self.qswitch.closed_relays(sorted(target))
         if self.closed_relays() != target:
             self._fail(f"QSwitch did not reach the planned state {sorted(target)}.")
@@ -303,6 +305,13 @@ class DCSetup:
         if _SETUP is self:
             _SETUP = None
 
+    def shutdown_plan(self) -> List[str]:
+        """What shutdown() does (for the question before it)."""
+        return ["MFLI: output off",
+                f"QSwitch: all {N_LINES} lines to ground (ground relays close first, then the QDAC and "
+                f"MFLI relays open; read back afterwards)",
+                "instruments closed: afterwards the sample can be unplugged; to measure again run cell 1"]
+
     def shutdown(self):
         """End of the day: MFLI output off, every line grounded, instruments closed.
         The gates must be at 0 V already (cell Z); no gate voltage is changed here."""
@@ -311,9 +320,11 @@ class DCSetup:
             raise RuntimeError("Gate lines not at 0 V: " + channel_list(at_v) + ". Run cell Z first.")
         self.mfli.on(False)
         self.ready = False
-        self._switch_to({(line, GROUND) for line in range(1, N_LINES + 1)})
+        self.pair = None
+        self._switch_to({(line, GROUND) for line in range(1, N_LINES + 1)}, make_before_break=True)
         self.close()
-        print("MFLI output off, all lines grounded, instruments closed.")
+        print(f"MFLI output off, all {N_LINES} lines grounded (read back), instruments closed. "
+              f"The sample can be unplugged.")
 
     def print_mapping(self):
         w = self.wiring
@@ -502,7 +513,7 @@ def open_setup(sample: str) -> DCSetup:
     wiring = Wiring(sample)                        # all config checks before any hardware access
     if _SETUP is not None and _SETUP.wiring.sample != sample:
         raise RuntimeError(f"Sample {_SETUP.wiring.sample} is connected in this Python kernel. "
-                           f"Ramp it down (cell Z, then shutdown), or close() it, then connect {sample}.")
+                           f"Run cell Z (ramp down, ground, close), or close() it, then connect {sample}.")
     if _SETUP is None:
         _SETUP = DCSetup(wiring, *_open_instruments(wiring.hardware))
     else:
