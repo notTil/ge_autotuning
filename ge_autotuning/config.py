@@ -51,9 +51,9 @@ SAMPLE = "022_2_A2"   # "11030_A3" before (2026-12-09/10)
 
 # Instruments of the fridge measurement PC (checked: COM ports, MFLI serial, breakouts)
 HARDWARE_FRIDGE = {
-    "qdac_address": "ASRL6::INSTR",      # QDAC-II on COM6
+    "qdac_address": "ASRL4::INSTR",      # QDAC-II on COM4
     "qdac_visalib": None,                # None: NI-VISA (as on the dipper); "@py" if NI-VISA is not installed
-    "qswitch_address": "ASRL5::INSTR",   # QSwitch on COM5
+    "qswitch_address": "ASRL3::INSTR",   # QSwitch on COM3
     "qswitch_visalib": "@py",            # pyvisa backend of the QSwitch
     "mfli_host": "localhost",            # LabOne data server
     "mfli_serial": "DEV7131",
