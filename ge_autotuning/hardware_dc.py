@@ -177,54 +177,69 @@ class DCSetup:
     def record_line_currents(self, lines: List[int], n_samples: int, aperture_s: float,
                              timeout_s: Optional[float] = None) -> Tuple[Dict[int, List[float]], dict]:
         """Current time traces (A) of several QDAC lines, recorded simultaneously: every channel
-        is set up for n_samples consecutive measurements of aperture_s each, and ONE internal
+        is armed for n_samples consecutive measurements of aperture_s each, and ONE internal
         trigger starts all of them. Reads only: no voltage and no relay is changed.
+        Plain SCPI (QDAC-II manual, SENSe subsystem), not the driver's measurement contexts:
+        each channel is aborted, configured and armed again (INIT) after its trigger source is set.
         Afterwards every channel is back at single readings with its previous integration time.
-        Returns ({line: samples}, info) with info["simultaneous"] = False if the trigger did not
-        start the channels and they had to be started one after the other."""
+        Returns ({line: samples}, info); info["simultaneous"] = False if the trigger did not start
+        the channels and they had to be started one after the other."""
+        q = self.qdac
         lines = sorted(set(lines))
-        chans = {n: self.channel(n) for n in lines}
-        old_nplc = {n: max(1, int(round(float(ch.measurement_nplc())))) for n, ch in chans.items()}
         timeout_s = timeout_s if timeout_s is not None else 3 * n_samples * aperture_s + 10.0
-        contexts, data, info = {}, {n: [] for n in lines}, {"simultaneous": True}
-        trigger = self.qdac.allocate_trigger()
+        data, info = {n: [] for n in lines}, {"simultaneous": True}
+        old_errors = str(q.ask("syst:err:all?"))           # empties the error queue
+        old_nplc = {}
+        for n in lines:
+            try:
+                old_nplc[n] = max(1, int(round(float(q.ask(f"sens{n}:nplc?")))))
+            except Exception:
+                old_nplc[n] = 1
+        trigger = q.allocate_trigger()
 
         def collect(deadline: float) -> bool:
             while time.monotonic() < deadline:
-                for n, m in contexts.items():
-                    if len(data[n]) < n_samples:
-                        data[n] += [float(x) for x in m.available_A()]
+                for n in lines:
+                    if len(data[n]) < n_samples and int(float(q.ask(f"sens{n}:data:poin?"))) > 0:
+                        data[n] += [float(x) for x in str(q.ask(f"sens{n}:data:rem?")).split(",") if x.strip()]
                 if all(len(data[n]) >= n_samples for n in lines):
                     return True
                 time.sleep(0.05)
             return False
 
+        def arm(n: int, source: str):
+            for cmd in (f"sens{n}:abor", f"sens{n}:rang {cfg.QDAC_CURRENT_RANGE}", f"sens{n}:aper {aperture_s}",
+                        f"sens{n}:coun {n_samples}", f"sens{n}:del 0", f"sens{n}:trig:sour {source}",
+                        f"sens{n}:init:cont off", f"sens{n}:init"):
+                q.write(cmd)
+
         try:
-            for n, ch in chans.items():
-                contexts[n] = ch.measurement(repetitions=n_samples, current_range=cfg.QDAC_CURRENT_RANGE,
-                                             aperture_s=aperture_s)
-                contexts[n].start_once_on(trigger)
+            for n in lines:
+                arm(n, f"int{trigger.value}")
+            errors = str(q.ask("syst:err:all?"))
+            if not errors.startswith("0"):
+                raise RuntimeError(f"QDAC refused the current recording setup: {errors}")
             t0 = time.monotonic()
-            self.qdac.write(f"tint {trigger.value}")         # starts every channel at once
+            q.write(f"tint {trigger.value}")                  # starts every channel at once
             done = collect(t0 + min(timeout_s, 2 * n_samples * aperture_s + 2.0))
             if not done and not any(data.values()):          # the trigger did not start them
                 info["simultaneous"] = False
-                for m in contexts.values():
-                    m.start()
+                for n in lines:
+                    arm(n, "imm")                              # immediate: INIT starts at once
                 t0 = time.monotonic()
                 done = collect(t0 + timeout_s)
             if not done:
                 raise RuntimeError("QDAC current recording incomplete: "
-                                   + ", ".join(f"line {n}: {len(v)}/{n_samples}" for n, v in data.items()))
+                                   + ", ".join(f"line {n}: {len(v)}/{n_samples}" for n, v in data.items())
+                                   + f". QDAC errors: {q.ask('syst:err:all?')}")
             info["wall_time_s"] = time.monotonic() - t0
         finally:
-            for m in contexts.values():
-                m.close()                                    # abort, trigger source back to immediate
-            self.qdac.free_trigger(trigger)
-            for n, ch in chans.items():                      # back to single readings
-                ch.measurement_count(1)
-                ch.measurement_nplc(old_nplc[n])
-        info["errors"] = str(self.qdac.errors()) if hasattr(self.qdac, "errors") else ""
+            for n in lines:                                    # back to single readings
+                for cmd in (f"sens{n}:abor", f"sens{n}:trig:sour imm", f"sens{n}:coun 1", f"sens{n}:nplc {old_nplc[n]}"):
+                    q.write(cmd)
+            q.free_trigger(trigger)
+        info["errors"] = str(q.ask("syst:err:all?"))
+        info["errors_before"] = old_errors
         return {n: v[:n_samples] for n, v in data.items()}, info
 
     def closed_relays(self) -> Set[Tuple[int, int]]:
