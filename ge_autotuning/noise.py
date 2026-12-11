@@ -40,6 +40,9 @@ def measure_gate_noise(setup, writer=None, n_samples: Optional[int] = None,
     if not info["simultaneous"]:
         print("NOTE: the shared trigger did not start the channels; they were started one after the "
               "other (a few ms apart). Spectra are fine, correlations only roughly.")
+    if info.get("corrupt_replies"):
+        print(f"NOTE: {info['corrupt_replies']} damaged serial replies, recorded again "
+              f"({info['attempts']} attempts).")
     if info.get("errors") and not str(info["errors"]).startswith("0"):
         print(f"QDAC error queue: {info['errors']}")
     expected = n_samples * aperture_s
