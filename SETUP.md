@@ -25,7 +25,8 @@ After changes on one PC: `git commit` + `git push` there, `git pull` on the othe
 
 ## 2. Python environment
 
-Python 3.13 (qimchi-connect needs >= 3.13), then in the project folder:
+Python 3.13 (qimchi-connect needs >= 3.13; without the website: `winget install Python.Python.3.13`,
+Git: `winget install Git.Git`, then open a new terminal), then in the project folder:
 
 ```
 py -3.13 -m venv .venv
@@ -45,8 +46,9 @@ the MFLI class is `qcdrivers.zurich.MFLI` (before: `qcdrivers.squad.helpers.Lock
 `hardware_dc.py` takes whichever exists.
 
 The Python package `zhinst` must have the same version as LabOne on the measurement PC
-(LabOne 26.4.1 -> `zhinst==26.4.1`, pinned in `requirements.txt`). After a LabOne update, change
-the pin to the new version and run `pip install -r requirements.txt` again.
+(LabOne 26.4.1 -> `zhinst==26.4.1`, pinned in `requirements.txt`). On a PC with another LabOne
+version (LabOne window: Help / About), change the pin to that version and run
+`pip install -r requirements.txt` again; otherwise the MFLI connection fails with "Version mismatch".
 
 Not on PyPI:
 
@@ -69,7 +71,7 @@ Not on PyPI:
 
 Install Qimchi (https://qimchi.squad-lab.org/#download, Windows installer; SmartScreen:
 "More info" -> "Run anyway"). Every scan and live trace is saved as a Zarr dataset in
-`config.DATA_DIR/<sample>/<date>/` (simulation: `data_sim/`); open `config.DATA_DIR` in
+`config.DATA_DIR/<data_folder of the sample>/<date>/`, e.g. `IHPCVD17\DQD_v6_2_A2` (simulation: `data_sim/`); open `config.DATA_DIR` in
 Qimchi's Explorer. With `qimchi-connect` installed, running measurements appear in Qimchi's
 Live panel (Qimchi on the same PC, same Windows user).
 
