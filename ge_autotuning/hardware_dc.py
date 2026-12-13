@@ -370,6 +370,31 @@ class DCSetup:
         self._switch_to({(line, QDAC) for line in range(1, N_LINES + 1)}, make_before_break=True)
         self.pair = None
 
+    def connect_mfli_lines(self, inp: Optional[int], out: Optional[int]):
+        """Diagnosis: MFLI current input on line `inp`, MFLI output on line `out` (any two lines,
+        not only the configured ohmics); every other line as usual (gate lines on the QDAC at 0 V,
+        the rest grounded). None, None: MFLI on no line. MFLI output off while switching, new relays
+        close before old ones open (a gate line goes QDAC 0 V -> MFLI input ~0 V without floating),
+        output on afterwards. Afterwards: restore_relays(). Nothing else of this code works meanwhile."""
+        lines = [x for x in (inp, out) if x is not None]
+        if len(lines) == 1 or (len(lines) == 2 and inp == out) or any(not 1 <= x <= N_LINES for x in lines):
+            raise ValueError(f"Two different lines 1..{N_LINES} (or None, None) needed, got {inp}, {out}.")
+        at_v = {n: v for n, v in self.channels_not_at_zero().items() if n in self.wiring.gate_lines}
+        if at_v:
+            raise RuntimeError("Gate lines not at 0 V: " + channel_list(at_v) + ". Every gate must be at 0 V.")
+        hw = self.wiring.hardware
+        taps = dict(self.wiring.relay_plan(None))
+        if lines:
+            taps[inp], taps[out] = hw["mfli_input_breakout"], hw["mfli_output_breakout"]
+        self.mfli.on(False)
+        self.ready = False
+        self._switch_to(set(taps.items()), make_before_break=True)
+        self.pair = None
+        if lines:
+            time.sleep(MFLI_ON_WAIT)
+            self.mfli.on(True)
+            time.sleep(MFLI_ON_WAIT)
+
     def restore_relays(self):
         """Back from all_lines_to_qdac(): gate lines on the QDAC, ohmics and unused pins grounded
         (ground relays close before the QDAC relays open), MFLI on no ohmics, setup ready."""
