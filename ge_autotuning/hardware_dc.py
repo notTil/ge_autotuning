@@ -88,6 +88,14 @@ class Wiring:
                 raise ValueError(f"{where}['ohmics'][{rail!r}] must be two different names of 'pins', got {pair}.")
             self.ohmics[rail] = pair
 
+        # ohmics for the current BETWEEN the rails (isolation check): (MFLI input, MFLI output).
+        # Default: first ohmic of the first rail, second ohmic of the second rail.
+        (a_in, _), (_, b_out) = list(self.ohmics.values())[:2]
+        cross = tuple(spec.get("cross_pair") or (a_in, b_out))
+        if len(cross) != 2 or cross[0] == cross[1] or not set(cross) <= set(self.ohmic_names):
+            raise ValueError(f"{where}['cross_pair'] must be two different ohmics {self.ohmic_names}, got {cross}.")
+        self.cross_pair: Tuple[str, str] = cross
+
         used = [n for ns in self.members.values() for n in ns] + [n for p in self.ohmics.values() for n in p]
         twice = sorted({n for n in used if used.count(n) > 1})
         if twice:
@@ -537,11 +545,10 @@ class DCReadout(Readout):
     def route(self, rail: str):
         self.setup.route(rail)
 
-    # isolation check: MFLI input on the first ohmic of one rail, output on the second ohmic of
-    # the other rail, the two remaining ohmics grounded. Current only flows if the rails connect.
+    # isolation check: MFLI input on an ohmic of one rail, output on an ohmic of the other rail
+    # (Wiring.cross_pair), the two remaining ohmics grounded. Current only flows if the rails connect.
     def _cross_pair(self) -> Tuple[str, str]:
-        (a_in, _), (_, b_out) = list(self.setup.wiring.ohmics.values())[:2]
-        return a_in, b_out
+        return self.setup.wiring.cross_pair      # config SAMPLES[...]["cross_pair"] or the default
 
     def cross_description(self) -> List[str]:
         w, hw = self.setup.wiring, self.setup.wiring.hardware

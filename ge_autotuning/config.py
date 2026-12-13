@@ -107,21 +107,25 @@ SAMPLES = {
         "device_type": "DQD",
     },
     "022_2_A2": {
-        "description": "IHPCVD17022 2_A2, always on; UJ, UB2, DS2 shorted (~100 uA at 0 V), UO1, DO1 open",
+        "description": "IHPCVD17022 2_A2, always on; UJ-UB2 shorted (~100 Ohm), DS2 to ground (~50 Ohm), "
+                       "DB1 leak ~1 MOhm, UO1 and DO1 open (diagnosis 2026-12-11)",
         "hardware": HARDWARE_FRIDGE,
         "pins": PINS_17022_2_A2,
         "gate_pins": {
             "UT": ["UT1", "UT2"], "DT": ["DT1", "DT2"],   # two top gates per rail, used as one
-            "SU": ["US1", "US2"], "SD": ["DS1", "DS2"],   # two pads of one electrode
+            "SU": ["US1", "US2"],                          # two pads of one electrode
+            "SD": ["DS1"],      # DS2 is ~50 Ohm to ground and isolated from DS1: not in a gate, so the
+                                # QSwitch grounds it; SD only via DS1 (diag_ds1_022_2_A2.py tests if it acts)
             "SM": ["MS1", "MS2"],                          # two pads of one electrode
         },
         "ohmics": {"u": ("UO1", "UO2"), "d": ("DO1", "DO2")},
+        "cross_pair": ("UO2", "DO2"),   # the only conducting ohmic pair (UO1, DO1 open)
         "max_voltage": {"screening": 1.0, "rail": 3.0},
         "wafer_id": "IHPCVD17022-2",   # metadata of the data files (Qimchi)                   TODO check
         "data_folder": r"IHPCVD17\DQD_v6\022_2_A2",  # in DATA_DIR: <wafer series>\<design>\<sample>
-        # locked at 0 V (DCGates.set refuses anything else): setup check 2026-12-11, high range
-        # at 0 V: UJ +104 uA, UB2 -88 uA, DS2 +134 uA (DS2 is one pad of SD). See diag_022_2_A2.py.
-        "fixed_zero": ["UJ", "UB2", "SD"],
+        # locked at 0 V (DCGates.set refuses anything else): UJ and UB2 are connected by ~100 Ohm
+        # (diag_022_2_A2.py, 2026-12-11); different voltages on them drive mA through the short.
+        "fixed_zero": ["UJ", "UB2"],
         "device_type": "DQD",
     },
     "sample_2": {                                                                  # TODO
