@@ -356,6 +356,31 @@ class DCSetup:
         m.currin_range(cfg.MFLI_CURRENT_RANGE)
         self.ready = True
 
+    # ---- diagnosis: every line on the QDAC --------------------------------------
+    def all_lines_to_qdac(self):
+        """Diagnosis: EVERY one of the 24 lines (ohmics and unbonded pins too) on the QDAC at 0 V,
+        so that the QDAC measures the current of every line; MFLI output off and on no line.
+        Ground relays open only after the QDAC relays are closed (no line floats).
+        Afterwards: restore_relays(). Nothing else of this code works in this state (ready False)."""
+        nonzero = self.channels_not_at_zero()
+        if nonzero:
+            raise RuntimeError("QDAC channels not at 0 V: " + channel_list(nonzero) + ". Every line must be at 0 V.")
+        self.mfli.on(False)
+        self.ready = False
+        self._switch_to({(line, QDAC) for line in range(1, N_LINES + 1)}, make_before_break=True)
+        self.pair = None
+
+    def restore_relays(self):
+        """Back from all_lines_to_qdac(): gate lines on the QDAC, ohmics and unused pins grounded
+        (ground relays close before the QDAC relays open), MFLI on no ohmics, setup ready."""
+        nonzero = self.channels_not_at_zero()
+        if nonzero:
+            raise RuntimeError("QDAC channels not at 0 V: " + channel_list(nonzero) + ". Set them to 0 V first.")
+        self.mfli.on(False)
+        self._switch_to(self.wiring.relay_plan(None), make_before_break=True)
+        self.pair = None
+        self.ready = True
+
     def connect_mfli(self, pair: Optional[Tuple[str, str]]):
         """MFLI to the ohmics `pair` = (input, output), None: to no ohmics (output stays off).
         The gates stay on the QDAC."""
