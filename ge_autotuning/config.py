@@ -108,7 +108,8 @@ SAMPLES = {
     },
     "022_2_A2": {
         "description": "IHPCVD17022 2_A2, always on; UJ-UB2 shorted (~100 Ohm), DS2 to ground (~50 Ohm), "
-                       "DB1 leak ~1 MOhm, UO1 and DO1 open (diagnosis 2026-12-11)",
+                       "pin 22 (DB1) ~6 kOhm to DO1 (2026-12-13; 975 kOhm on 2026-12-11), pin 17 (UO1) "
+                       "open; two separate conducting islands: UO2-DO2 and DO1-pin 22",
         "hardware": HARDWARE_FRIDGE,
         "pins": PINS_17022_2_A2,
         "gate_pins": {
@@ -125,7 +126,10 @@ SAMPLES = {
         "data_folder": r"IHPCVD17\DQD_v6\022_2_A2",  # in DATA_DIR: <wafer series>\<design>\<sample>
         # locked at 0 V (DCGates.set refuses anything else): UJ and UB2 are connected by ~100 Ohm
         # (diag_022_2_A2.py, 2026-12-11); different voltages on them drive mA through the short.
-        "fixed_zero": ["UJ", "UB2"],
+        # DB1 (pin 22) conducts ~6 kOhm to the ohmic DO1 (diag_lines.py, diag_ohmics.py, 2026-12-13):
+        # as a gate it would drive ~170 uA per volt into DO1. Either pin 22 is really an ohmic (bond
+        # map swapped with pin 17?) or the DB1 gate is shorted to DO1. diag_paths.py biases it on purpose.
+        "fixed_zero": ["UJ", "UB2", "DB1"],
         "device_type": "DQD",
     },
     "sample_2": {                                                                  # TODO
